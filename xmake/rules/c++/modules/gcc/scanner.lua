@@ -63,7 +63,7 @@ function scan_dependency_for(target, sourcefile, rescan, opt)
         fallback_generate_dependencies(target, jsonfile, sourcefile, function (file)
             -- Preprocess without module flags because imported BMIs may not exist yet.
             local flags = table.clone(compflags)
-            table.remove_if(flags, function (flag) return flag:startswith("-fmodule") end)
+            table.remove_if(flags, function (_, flag) return flag:startswith("-fmodule") end)
             os.vrunv(compinst:program(), table.join(scanflags, flags, {file, "-o", ifile}))
             return io.readfile(ifile)
         end)
