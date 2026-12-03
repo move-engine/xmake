@@ -1,0 +1,15 @@
+module;
+#include "config.h"
+export module value;
+
+#if CONFIG_VALUE == 2
+import detail;
+#endif
+
+export int value() {
+#if CONFIG_VALUE == 2
+    return detail_value();
+#else
+    return CONFIG_VALUE;
+#endif
+}

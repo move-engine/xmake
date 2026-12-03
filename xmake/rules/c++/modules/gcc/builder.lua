@@ -215,7 +215,7 @@ function make_module_job(target, module, opt)
     -- generate and append module mapper file
     local module_mapper
     if module.deps then
-        module_mapper = _get_modulemapper_file(target, module)
+        module_mapper = _generate_modulemapper_file(target, module)
         target:fileconfig_add(module.sourcefile, {force = {cxxflags = {module_mapperflag .. module_mapper}}})
     end
 
@@ -235,10 +235,6 @@ function make_module_job(target, module, opt)
                     os.mkdir(bmidir)
                 end
             end
-        end
-
-        if module.deps then
-            _generate_modulemapper_file(target, module)
         end
 
         local flags = {"-x", "c++"}
@@ -267,7 +263,7 @@ function make_module_buildcmds(target, batchcmds, module, opt)
 
     local module_mapper
     if module.deps then
-        module_mapper = _get_modulemapper_file(target, module)
+        module_mapper = _generate_modulemapper_file(target, module)
         target:fileconfig_add(module.sourcefile, {force = {cxxflags = {module_mapperflag .. module_mapper}}})
     end
 
@@ -282,10 +278,6 @@ function make_module_buildcmds(target, batchcmds, module, opt)
         if module.bmifile then
             local bmidir = path.directory(module.bmifile)
             batchcmds:mkdir(bmidir)
-        end
-
-        if module.deps then
-            _generate_modulemapper_file(target, module)
         end
 
         local flags = {"-x", "c++"}

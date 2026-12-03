@@ -84,37 +84,27 @@ end
 --
 function main(depsdata, opt)
 
-    -- we assume there is only one valid line
-    local block = 0
     local results = hashset.new()
     local projectdir = os.projectdir()
     local line = depsdata:rtrim() -- maybe there will be an empty newline at the end. so we trim it first
     local plain = {plain = true}
     line = line:replace("\\ ", space_placeholder, plain)
-    for _, includefile in ipairs(line:split(' ', plain)) do -- it will trim all internal spaces without `{strict = true}`
+    -- Continuations are already joined. Ignore all targets to the left of the
+    -- first rule's separator and any subsequent rules emitted by -MP or modules.
+    local prerequisites = line:match("^[^\r\n]-:[ \t]+([^\r\n]*)") or ""
+    for _, includefile in ipairs(prerequisites:split(' ', plain)) do
         local includefile = includefile
         -- some gcc toolchains will some invalid paths (e.g. `d\:\xxx`), we need to fix it
         -- https://github.com/xmake-io/xmake/issues/1196
         if is_host("windows") and includefile:match("^%w\\:") then
             includefile = includefile:replace("\\:", ":", plain)
         end
-        if includefile:endswith(":") then -- ignore "xxx.o:" prefix
-            block = block + 1
-            if block > 1 then
-                -- skip other `xxx.o:` block
-                break
-            end
-        else
-            includefile = includefile:replace(space_placeholder, ' ', plain)
-            -- make escapes `$` in dependency paths as `$$`
-            includefile = includefile:replace("$$", "$", plain)
-            includefile = includefile:split("\n", plain)[1]
-            if #includefile > 0 then
-                includefile = _normailize_dep(includefile, projectdir)
-                if includefile then
-                    results:insert(includefile)
-                end
-            end
+        includefile = includefile:replace(space_placeholder, ' ', plain)
+        -- make escapes `$` in dependency paths as `$$`
+        includefile = includefile:replace("$$", "$", plain)
+        includefile = _normailize_dep(includefile, projectdir)
+        if includefile then
+            results:insert(includefile)
         end
     end
 
