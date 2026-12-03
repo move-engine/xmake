@@ -1,0 +1,57 @@
+name: Qualify the Windows GCC module fix
+on:
+  push:
+    branches: [qualification/gcc-module-header-dependencies]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: move-engine/xmake
+          ref: 8a5b6b778ae6f05909480467c2bd9d164b30b2b8
+          submodules: recursive
+          persist-credentials: false
+      - name: Install verified bootstrap and native GCC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:RUNNER_TEMP 'qualified-tools'
+          New-Item -ItemType Directory -Force "$tools/bootstrap" | Out-Null
+          $bootstrap = "$tools/bootstrap/xmake.exe"
+          curl.exe -fsSL --retry 3 https://github.com/xmake-io/xmake/releases/download/v3.1.2/xmake-bundle-v3.1.2.win64.exe -o $bootstrap
+          if ($LASTEXITCODE -or (Get-FileHash $bootstrap).Hash -ne '4c4da899972a431e9d340d3d2fe70bf760a5459bc1f859f5e7ef0f01700b84c9') { throw 'Invalid bootstrap' }
+          $zip = "$tools/gcc.zip"
+          curl.exe -fsSL --retry 3 https://github.com/move-engine/move-toolchains/releases/download/toolchains-2026.08.11/gcc-16.2.0-move.2-windows-x86_64-ucrt64.zip -o $zip
+          if ($LASTEXITCODE -or (Get-FileHash $zip).Hash -ne '9410970c23fc6b4e6f67b49a410bf34f129463bab40e791ed41c9cbe7fce92a5') { throw 'Invalid GCC archive' }
+          New-Item -ItemType Directory "$tools/gcc" | Out-Null
+          tar.exe -xf $zip -C "$tools/gcc"
+          if ($LASTEXITCODE) { throw 'GCC extraction failed' }
+          $gcc = @(Get-ChildItem "$tools/gcc" -Recurse -Filter gcc.exe)
+          if ($gcc.Count -ne 1) { throw "Expected one gcc.exe, found $($gcc.Count)" }
+          $gcc[0].DirectoryName >> $env:GITHUB_PATH
+          "$tools/bootstrap" >> $env:GITHUB_PATH
+      - name: Build the self-contained x64 executable from the reviewed source
+        shell: pwsh
+        working-directory: core
+        run: |
+          xmake f -y -a x64 -m release --embed=y -c
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          xmake -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          (Resolve-Path build).Path >> $env:GITHUB_PATH
+      - name: Run the native regression with the exact candidate binary
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path core/build/xmake.exe).Path
+          if ((Get-Command xmake.exe).Source -ne $exe) { throw 'Candidate missing from PATH' }
+          gcc --version
+          $raw = & $exe l tests/run.lua gcc_header_dependencies 2>&1
+          $result = $LASTEXITCODE
+          $raw | Write-Output
+          $log = $raw -join "`n"
+          if ($result -or $log -notmatch 'fallback scanner: false' -or $log -notmatch 'fallback scanner: true' -or $log -notmatch '1 test\(s\) succeed' -or $log -match 'skipping tests') { throw 'Native and fallback scanners must both pass' }
+          "SHA256=$((Get-FileHash $exe).Hash) BYTES=$((Get-Item $exe).Length)" | Write-Output
