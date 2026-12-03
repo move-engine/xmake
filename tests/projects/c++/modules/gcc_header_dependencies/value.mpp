@@ -10,6 +10,6 @@ export int value() {
 #if CONFIG_VALUE == 2
     return detail_value();
 #else
-    return 1;
+    return CONFIG_VALUE;
 #endif
 }

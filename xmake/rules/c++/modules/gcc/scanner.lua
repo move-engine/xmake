@@ -52,9 +52,10 @@ function scan_dependency_for(target, sourcefile, rescan, opt)
     local jsonfile = path.translate(path.join(outputdir, path.filename(sourcefile) .. ".json"))
     local ifile = path.translate(path.join(outputdir, path.filename(sourcefile) .. ".i"))
     local dfile = path.translate(path.join(outputdir, path.filename(sourcefile) .. ".d"))
+    -- Place scan output flags after project flags so GCC writes our dependency file.
     local scanflags = {"-E", "-x", "c++", "-MQ", jsonfile, "-MD", "-MF", dfile}
     if nativescan then
-        local argv = table.join(scanflags, compflags, {sourcefile, depsformatflag, depsfileflag .. jsonfile, depstargetflag .. target:objectfile(sourcefile), "-o", ifile})
+        local argv = table.join(compflags, scanflags, {sourcefile, depsformatflag, depsfileflag .. jsonfile, depstargetflag .. target:objectfile(sourcefile), "-o", ifile})
         os.vrunv(compinst:program(), argv)
     else
         if not (depsformatflag and depsfileflag and depstargetflag) then
@@ -64,7 +65,7 @@ function scan_dependency_for(target, sourcefile, rescan, opt)
             -- Preprocess without module flags because imported BMIs may not exist yet.
             local flags = table.clone(compflags)
             table.remove_if(flags, function (_, flag) return flag:startswith("-fmodule") end)
-            os.vrunv(compinst:program(), table.join(scanflags, flags, {file, "-o", ifile}))
+            os.vrunv(compinst:program(), table.join(flags, scanflags, {file, "-o", ifile}))
             return io.readfile(ifile)
         end)
     end

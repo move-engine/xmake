@@ -208,10 +208,11 @@ function should_build(target, module)
         local is_std = path.basename(module.sourcefile) == "std" or path.basename(module.sourcefile) == "std.compat"
         local rebuild = target:is_rebuilt() and not from_package and not is_std
         local old_dependinfo = rebuild and {} or (depend.load(dependfile) or {})
-        if not scandependinfo then
+        if scandependinfo then
+            dependinfo.timecache = true
+        else
             old_dependinfo.files = {module.sourcefile}
         end
-        dependinfo.timecache = true
 
         -- need build this object?
         local dryrun = option.get("dry-run")
