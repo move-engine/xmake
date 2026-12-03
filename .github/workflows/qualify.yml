@@ -7,6 +7,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2025
+    permissions:
+      contents: write
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -55,3 +57,14 @@ jobs:
           $log = $raw -join "`n"
           if ($result -or $log -notmatch 'fallback scanner: false' -or $log -notmatch 'fallback scanner: true' -or $log -notmatch '1 test\(s\) succeed' -or $log -match 'skipping tests') { throw 'Native and fallback scanners must both pass' }
           "SHA256=$((Get-FileHash $exe).Hash) BYTES=$((Get-Item $exe).Length)" | Write-Output
+      - name: Stage the tested executable in the fork's draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $draft = gh release view v3.1.3-move.1 --repo move-engine/xmake --json isDraft,targetCommitish | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$draft.isDraft -or $draft.targetCommitish -ne '8a5b6b778ae6f05909480467c2bd9d164b30b2b8') { throw 'Unexpected draft target' }
+          $asset = Join-Path $env:RUNNER_TEMP 'xmake-bundle-v3.1.3-move.1.win64.exe'
+          Copy-Item core/build/xmake.exe $asset
+          gh release upload v3.1.3-move.1 $asset --repo move-engine/xmake
+          exit $LASTEXITCODE
