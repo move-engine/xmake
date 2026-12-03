@@ -40,19 +40,18 @@ exe_name = "xmake.exe" if windows else "xmake"
 root = Path.cwd()
 with tempfile.TemporaryDirectory() as temp:
     tools = Path(temp)
-    bootstrap = tools / exe_name
-    download(f"https://github.com/xmake-io/xmake/releases/download/v3.1.2/xmake-bundle-v3.1.2.{platform}",
-             bootstrap, "4c4da899972a431e9d340d3d2fe70bf760a5459bc1f859f5e7ef0f01700b84c9" if windows else
-             "ac216aa71f4954cc1129aabf1099571d618211c1ef8db8fba871377ec5fb47cd")
-    bootstrap.chmod(0o755)
-    flags = ["-a", "x64"]
-    if not windows:
-        zig = tools / "zig.tar.xz"
-        download("https://ziglang.org/download/0.14.0/zig-linux-x86_64-0.14.0.tar.xz", zig,
-                 "473ec26806133cf4d1918caf1a410f8403a13d979726a9045b421b685031a982")
-        run("tar", "-xf", zig, "-C", tools)
-        os.environ["PATH"] = str(tools / "zig-linux-x86_64-0.14.0") + os.pathsep + os.environ["PATH"]
-        flags = ["--toolchain=zig", "--cross=x86_64-linux-musl"]
+    if windows:
+        bootstrap = tools / exe_name
+        download("https://github.com/xmake-io/xmake/releases/download/v3.1.2/xmake-bundle-v3.1.2.win64.exe",
+                 bootstrap, "4c4da899972a431e9d340d3d2fe70bf760a5459bc1f859f5e7ef0f01700b84c9")
+        flags = ["-a", "x64"]
+    else:
+        # The upstream Linux bootstrap requires a newer glibc than the release host.
+        run("./configure", f"--prefix={tools}")
+        run("make", "-j4")
+        run("make", "install")
+        bootstrap = tools / "bin" / "xmake"
+        flags = ["-a", "x86_64"]
     run(bootstrap, "f", "-y", "-m", "release", "--embed=y", "-c", *flags, cwd="core")
     run(bootstrap, "-y", cwd="core")
 
