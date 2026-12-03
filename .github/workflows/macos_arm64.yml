@@ -52,7 +52,7 @@ jobs:
           path: artifacts/xmake-bundle
 
       - name: Publish bundle binary
-        if: github.event.action == 'published'
+        if: github.repository == 'xmake-io/xmake' && github.event.action == 'published'
         uses: actions/upload-release-asset@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,78 @@
+name: Move release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft release tag (vX.Y.Z-move.N)
+        required: true
+        type: string
+  pull_request:
+    branches: [move]
+    paths: ['.github/move/**', '.github/workflows/move-release.yml']
+  push:
+    tags: ['v*-move.*']
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/move')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux.x86_64
+          - os: windows-2025
+            platform: win64.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python .github/move/qualify.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualified-${{ matrix.platform }}
+          path: qualified/${{ matrix.platform }}/
+          if-no-files-found: error
+
+  stage:
+    needs: qualify
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/move'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: move-release-${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: qualified-*
+          path: artifacts
+      - run: python3 .github/move/release.py stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+
+  publish:
+    if: github.event_name == 'push' && github.event.created && github.actor_id == '993328'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: move-release-${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 .github/move/release.py publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
