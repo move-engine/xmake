@@ -6,6 +6,10 @@ on:
         description: Draft release tag (vX.Y.Z-move.N)
         required: true
         type: string
+      verify_only:
+        description: Verify an existing draft against its completed qualification run
+        type: boolean
+        default: false
   pull_request:
     branches: [move]
     paths: ['.github/move/**', '.github/workflows/move-release.yml']
@@ -17,7 +21,7 @@ permissions:
 
 jobs:
   qualify:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/move')
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/move' && !inputs.verify_only)
     strategy:
       fail-fast: false
       matrix:
@@ -44,7 +48,7 @@ jobs:
 
   stage:
     needs: qualify
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/move'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/move' && !inputs.verify_only
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -63,16 +67,19 @@ jobs:
           TAG: ${{ inputs.tag }}
 
   publish:
-    if: github.event_name == 'push' && github.event.created && github.actor_id == '993328'
+    if: |
+      (github.event_name == 'push' && github.event.created && github.actor_id == '993328') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/move' && inputs.verify_only)
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency: move-release-${{ github.ref_name }}
+      actions: read
+    concurrency: move-release-${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 .github/move/release.py publish
+      - run: python3 .github/move/release.py "${{ github.event_name == 'push' && 'publish' || 'verify' }}"
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}

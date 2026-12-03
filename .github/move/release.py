@@ -102,7 +102,7 @@ def stage(temp):
     print(f"Verified draft {release['id']}\n{body}")
 
 
-def publish(temp):
+def verify_qualification(temp):
     release = find_release()
     if not release or not release["draft"] or release["target_commitish"] != sha:
         raise ValueError("Missing matching draft")
@@ -119,9 +119,15 @@ def publish(temp):
     if release["body"] != notes(run_id, records):
         raise ValueError("Draft notes differ from the successful qualification")
     verify(release, records)
+    print(f"Verified draft {release['id']} against qualification {run_id}")
+    return release["id"]
+
+
+def publish(temp):
+    release_id = verify_qualification(temp)
     if api(f"commits/refs/tags/{tag}")["sha"] != sha:
         raise ValueError("Tag moved after qualification")
-    api(f"releases/{release['id']}", "-X", "PATCH", "-F", "draft=false")
+    api(f"releases/{release_id}", "-X", "PATCH", "-F", "draft=false")
 
 
 if __name__ == "__main__":
@@ -129,4 +135,4 @@ if __name__ == "__main__":
     if not re.fullmatch(rf"v{re.escape(version)}-move\.[1-9][0-9]*", tag):
         raise ValueError("Tag must match the source version and a positive Move revision")
     with tempfile.TemporaryDirectory() as directory:
-        {"stage": stage, "publish": publish}[sys.argv[1]](Path(directory))
+        {"stage": stage, "verify": verify_qualification, "publish": publish}[sys.argv[1]](Path(directory))
