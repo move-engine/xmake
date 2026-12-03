@@ -139,7 +139,7 @@ jobs:
           overwrite: true
 
       - name: Upload artifacts to lastest release
-        if: github.ref == 'refs/heads/master' && matrix.os == 'windows-2025'
+        if: github.repository == 'xmake-io/xmake' && github.ref == 'refs/heads/master' && matrix.os == 'windows-2025'
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
@@ -150,7 +150,7 @@ jobs:
 
         # publish release
       - name: Publish
-        if: github.event.action == 'published' && matrix.os == 'windows-2025'
+        if: github.repository == 'xmake-io/xmake' && github.event.action == 'published' && matrix.os == 'windows-2025'
         uses: actions/upload-release-asset@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -161,7 +161,7 @@ jobs:
           asset_content_type: application/zip
 
       - name: Publish
-        if: github.event.action == 'published' && matrix.os == 'windows-2025'
+        if: github.repository == 'xmake-io/xmake' && github.event.action == 'published' && matrix.os == 'windows-2025'
         uses: actions/upload-release-asset@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -172,7 +172,7 @@ jobs:
           asset_content_type: application/zip
 
       - name: Publish
-        if: github.event.action == 'published' && matrix.os == 'windows-2025'
+        if: github.repository == 'xmake-io/xmake' && github.event.action == 'published' && matrix.os == 'windows-2025'
         uses: actions/upload-release-asset@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -183,7 +183,7 @@ jobs:
           asset_content_type: application/zip
 
       - name: Publish
-        if: github.event.action == 'published' && matrix.os == 'windows-2025'
+        if: github.repository == 'xmake-io/xmake' && github.event.action == 'published' && matrix.os == 'windows-2025'
         uses: actions/upload-release-asset@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

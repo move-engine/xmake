@@ -71,7 +71,7 @@ jobs:
         uses: WyriHaximus/github-action-get-previous-tag@master
 
       - name: Upload artifacts to lastest release
-        if: github.ref == 'refs/heads/master'
+        if: github.repository == 'xmake-io/xmake' && github.ref == 'refs/heads/master'
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
@@ -81,7 +81,7 @@ jobs:
           overwrite: true
 
       - name: Upload artifacts to lastest release
-        if: github.ref == 'refs/heads/master'
+        if: github.repository == 'xmake-io/xmake' && github.ref == 'refs/heads/master'
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
@@ -91,7 +91,7 @@ jobs:
           overwrite: true
 
       - name: Publish gz runfile
-        if: github.event.action == 'published'
+        if: github.repository == 'xmake-io/xmake' && github.event.action == 'published'
         uses: actions/upload-release-asset@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -102,7 +102,7 @@ jobs:
           asset_content_type: application/zip
 
       - name: Publish gz archive
-        if: github.event.action == 'published'
+        if: github.repository == 'xmake-io/xmake' && github.event.action == 'published'
         uses: actions/upload-release-asset@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -113,7 +113,7 @@ jobs:
           asset_content_type: application/zip
 
       - name: Publish zip archive
-        if: github.event.action == 'published'
+        if: github.repository == 'xmake-io/xmake' && github.event.action == 'published'
         uses: actions/upload-release-asset@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -124,7 +124,7 @@ jobs:
           asset_content_type: application/zip
 
       - name: Publish bundle binary
-        if: github.event.action == 'published'
+        if: github.repository == 'xmake-io/xmake' && github.event.action == 'published'
         uses: actions/upload-release-asset@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
