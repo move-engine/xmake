@@ -186,7 +186,15 @@ function should_build(target, module)
 
         local dependfile = target:dependfile(module.bmifile or module.objectfile)
         local dependinfo = {}
-        dependinfo.files = {module.sourcefile}
+        -- GCC's scan tracks headers from the global module fragment. Ordinary
+        -- translation units keep their compiler-generated object dependencies.
+        local scandependinfo
+        if not module.headerunit and (module.bmifile or support.has_module_extension(module.sourcefile))
+            and target:has_tool("cxx", "gcc", "gxx") then
+            scandependinfo = depend.load(target:dependfile(module.sourcefile))
+        end
+        dependinfo.files = scandependinfo and table.unique(scandependinfo.files) or {module.sourcefile}
+        table.sort(dependinfo.files)
         dependinfo.values = {compinst:program(), compflags}
         if module.bmifile and not module.headerunit and support.has_two_phase_compilation_support(target) then
             local bmi_mode = support.has_precompile_reduced_bmi_support(target) and support.get_modulesprecompilereducedbmiflag(target) or "--precompile"
@@ -200,7 +208,10 @@ function should_build(target, module)
         local is_std = path.basename(module.sourcefile) == "std" or path.basename(module.sourcefile) == "std.compat"
         local rebuild = target:is_rebuilt() and not from_package and not is_std
         local old_dependinfo = rebuild and {} or (depend.load(dependfile) or {})
-        old_dependinfo.files = {module.sourcefile}
+        if not scandependinfo then
+            old_dependinfo.files = {module.sourcefile}
+        end
+        dependinfo.timecache = true
 
         -- need build this object?
         local dryrun = option.get("dry-run")
