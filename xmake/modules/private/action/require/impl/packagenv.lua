@@ -47,10 +47,14 @@ function enter(...)
     local oldenvs = os.getenvs()
     for _, name in ipairs({...}) do
         for _, manifest_file in ipairs(os.files(path.join(core_package.installdir(), name:sub(1, 1), name, "*", "*", "manifest.txt"))) do
-            local manifest = io.load(manifest_file)
-            if manifest and manifest.plat == os.host() and manifest.arch == os.arch() then
-                _enter_package(name, manifest.envs, manifest.pathenvs, path.directory(manifest_file))
-            end
+            local dir = path.directory(manifest_file)
+            core_package.with_installdir(dir, function ()
+                local manifest = os.isfile(manifest_file) and io.load(manifest_file)
+                if manifest and manifest.plat == os.host() and manifest.arch == os.arch() then
+                    core_package.use(dir)
+                    _enter_package(name, manifest.envs, manifest.pathenvs, dir)
+                end
+            end)
         end
     end
     return oldenvs

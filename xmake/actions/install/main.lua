@@ -55,7 +55,7 @@ end
 function main()
 
     -- load config first
-    task.run("config", {require = false}, {disable_dump = true})
+    task.run("config", {require = false}, {disable_dump = true, retain_packages = true})
 
     -- check targets first
     local targetnames, group_pattern = action_utils.get_targets_and_group()

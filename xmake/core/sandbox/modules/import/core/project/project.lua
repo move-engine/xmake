@@ -23,6 +23,8 @@ local sandbox_core_project = sandbox_core_project or {}
 
 -- load modules
 local table       = require("base/table")
+local os          = require("base/os")
+local localcache  = require("cache/localcache")
 local deprecated  = require("base/deprecated")
 local utils       = require("base/utils")
 local baseoption  = require("base/option")
@@ -200,6 +202,25 @@ function sandbox_core_project._load_package_rules_for_targets()
     for _, target in ipairs(table.wrap(project.ordertargets())) do
         if target:is_enabled() then
             sandbox_core_project._load_package_rules_for_target(target)
+        end
+    end
+end
+
+-- Cached consumers skip fetch. Retain their inputs before loading package
+-- rules, but leave management commands free to repair missing installations.
+function sandbox_core_project.retain_packages()
+    local dirs = localcache.get("references", "packages")
+    if not dirs or #dirs == 0 or #table.wrap(project.requires_str()) == 0 then
+        return
+    end
+    for _, dir in ipairs(dirs) do
+        if package.in_store(dir) then
+            package.with_installdir(dir, function ()
+                if not os.isfile(package.installed_manifest(dir)) then
+                    raise("incomplete package installation: %s, reconfigure the project", dir)
+                end
+                package.use(dir)
+            end)
         end
     end
 end

@@ -29,6 +29,9 @@
  * includes
  */
 #include "prefix.h"
+#ifdef TB_CONFIG_OS_WINDOWS
+#include <windows.h>
+#endif
 
 /* //////////////////////////////////////////////////////////////////////////////////////
  * implementation
@@ -40,6 +43,17 @@ tb_int_t xm_os_rename(lua_State *lua) {
     tb_char_t const *src = luaL_checkstring(lua, 1);
     tb_char_t const *dst = luaL_checkstring(lua, 2);
     tb_check_return_val(src && dst, 0);
+
+#ifdef TB_CONFIG_OS_WINDOWS
+    // Metadata publication must never fall back to CopyFileW over a live reader.
+    if (lua_toboolean(lua, 3)) {
+        tb_wchar_t from[TB_PATH_MAXN], to[TB_PATH_MAXN];
+        lua_pushboolean(lua,
+                        tb_path_absolute_w(src, from, TB_PATH_MAXN) && tb_path_absolute_w(dst, to, TB_PATH_MAXN) &&
+                            MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING));
+        return 1;
+    }
+#endif
 
     // do rename
     lua_pushboolean(lua, tb_file_rename(src, dst));

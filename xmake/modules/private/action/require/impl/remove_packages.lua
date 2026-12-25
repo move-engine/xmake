@@ -22,7 +22,7 @@
 import("core.base.option")
 import("core.base.hashset")
 import("core.package.package")
-import("core.cache.localcache")
+import("lib.lua.pcall")
 
 -- get package configs string
 function _get_package_configs_str(manifest_file)
@@ -50,60 +50,73 @@ end
 function _has_reference_from_project(projectdir, packagedir)
     local project_references_file = path.join(projectdir, ".xmake", os.host(), os.arch(), "cache", "references")
     if os.isfile(project_references_file) then
-        local references = io.load(project_references_file)
-        if references and references.packages then
-            local packages = hashset.from(references.packages)
-            if packages:has(packagedir) then
-                return true
-            end
+        local ok, references = pcall(io.load, project_references_file)
+        if not ok or type(references) ~= "table" or type(references.packages) ~= "table" then
+            -- A concurrent configuration may be rewriting its local cache.
+            return true
         end
+        return hashset.from(references.packages):has(packagedir)
     end
 end
 
--- remove package directories
-function _remove_packagedirs(packagedir, opt)
+-- Inspect and (after confirmation) recheck under the same variant lock.
+function _candidate(dir, clean, remove)
+    if not os.isdir(dir) or package.installdir_busy(dir) then
+        return
+    end
+    local manifest = path.join(dir, "manifest.txt")
+    local status
+    if os.emptydir(dir) then
+        status = "empty"
+    elseif not os.isfile(manifest) then
+        status = "invalid"
+    else
+        status = "unused"
+        local file = path.join(dir, "references.txt")
+        if os.isfile(file) then
+            local ok, references = pcall(io.load, file)
+            if not ok or type(references) ~= "table" then
+                -- Unknown ownership is not evidence of an unused installation.
+                if clean then
+                    return
+                end
+                references = {}
+                status = "invalid"
+            end
+            for projectdir in pairs(references) do
+                if os.isdir(projectdir) and _has_reference_from_project(projectdir, dir) then
+                    if clean then
+                        return
+                    end
+                    status = "used"
+                    break
+                end
+            end
+        end
+    end
+    if remove then
+        if os.isfile(manifest) then
+            os.rm(manifest)
+        end
+        os.rm(dir)
+    else
+        return status, _get_package_configs_str(manifest) or "[]"
+    end
+end
 
-    -- clear them
+function _remove_packagedirs(packagedir, opt)
     local package_name = path.filename(packagedir)
     for _, versiondir in ipairs(os.dirs(path.join(packagedir, "*"))) do
         local version = path.filename(versiondir)
-        for _, hashdir in ipairs(os.dirs(path.join(versiondir, "*"))) do
-            local hash = path.filename(hashdir)
-            local references_file = path.join(hashdir, "references.txt")
-            local referenced = false
-            local references = os.isfile(references_file) and io.load(references_file) or nil
-            if references then
-                for projectdir, refdate in pairs(references) do
-                    if os.isdir(projectdir) and _has_reference_from_project(projectdir, hashdir) then
-                        referenced = true
-                        break
-                    end
-                end
-            end
-            local manifest_file = path.join(hashdir, "manifest.txt")
-            local status = nil
-            if os.emptydir(hashdir) then
-                status = "empty"
-            elseif not referenced then
-                status = "unused"
-            elseif not os.isfile(manifest_file) then
-                status = "invalid"
-            end
-            if not opt.clean or status then
-                local configs_str = _get_package_configs_str(manifest_file) or "[]"
-                local description = string.format("remove ${color.dump.string}%s-%s${clear}/${yellow}%s${clear}\n  -> ${dim}%s${clear} (${red}%s${clear})", package_name, version, hash, configs_str, status and status or "used")
-                local confirm = utils.confirm({default = true, description = description})
-                if confirm then
-                    os.rm(hashdir)
+        for _, dir in ipairs(os.dirs(path.join(versiondir, "*"))) do
+            local status, configs = package.with_installdir(dir, _candidate, dir, opt.clean)
+            if status then
+                local description = string.format("remove ${color.dump.string}%s-%s${clear}/${yellow}%s${clear}\n  -> ${dim}%s${clear} (${red}%s${clear})", package_name, version, path.filename(dir), configs, status)
+                if utils.confirm({default = true, description = description}) then
+                    package.with_installdir(dir, _candidate, dir, opt.clean, true)
                 end
             end
         end
-        if os.emptydir(versiondir) then
-            os.rm(versiondir)
-        end
-    end
-    if os.emptydir(packagedir) then
-        os.rm(packagedir)
     end
 end
 

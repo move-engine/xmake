@@ -197,7 +197,7 @@ function main(opt)
 
     -- config it first
     local targetnames, group_pattern = action_utils.get_targets_and_group()
-    task.run("config", {}, {disable_dump = true})
+    task.run("config", {}, {disable_dump = true, retain_packages = true})
 
     -- check target names
     if targetnames then

@@ -51,14 +51,13 @@ function _find_package_from_repo(name, opt)
     end
 
     -- find the manifest file of package, e.g. ~/.xmake/packages/z/zlib/1.1.12/ed41d5327fad3fc06fe376b4a94f62ef/manifest.txt
-    local packagedirs = {}
-    if opt.installdir then
-        table.insert(packagedirs, opt.installdir)
-    else
-        table.insert(packagedirs, path.join(package.installdir(), name:lower():sub(1, 1), name:lower(), opt.require_version, opt.buildhash))
-    end
-    local manifest_file = find_file("manifest.txt", packagedirs)
-    if not manifest_file then
+    local dir = opt.installdir or path.join(package.installdir(), name:lower():sub(1, 1), name:lower(), opt.require_version, opt.buildhash)
+    return package.with_installdir(dir, _find_installed, dir, name, opt)
+end
+
+function _find_installed(dir, name, opt)
+    local manifest_file = package.installed_manifest(dir)
+    if not os.isfile(manifest_file) then
         return
     end
 
@@ -244,12 +243,8 @@ function _find_package_from_repo(name, opt)
     _deduplicate_values(result)
 
     -- update the project references file
-    local projectdir = os.projectdir()
-    if projectdir and os.isdir(projectdir) then
-        local references_file = path.join(installdir, "references.txt")
-        local references = os.isfile(references_file) and io.load(references_file) or {}
-        references[projectdir] = os.date("%y%m%d")
-        io.save(references_file, references)
+    if not opt.package and package.in_store(installdir) then
+        package.reference(installdir)
     end
 
     -- get version and license
