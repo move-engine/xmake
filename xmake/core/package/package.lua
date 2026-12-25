@@ -1107,6 +1107,7 @@ function _instance:manifest_publish()
     local dir = self:installdir({readonly = true})
     if package.in_store(dir) then
         store.publish(dir)
+        store.reference(dir)
     end
 end
 

@@ -582,7 +582,7 @@ function main()
     end
 
     -- load config first
-    task.run("config", {}, {disable_dump = true})
+    task.run("config", {}, {disable_dump = true, retain_packages = true})
 
     -- lock the whole project
     project.lock()

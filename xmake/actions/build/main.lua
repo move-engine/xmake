@@ -24,8 +24,6 @@ import("core.base.global")
 import("core.base.task")
 import("core.tool.toolchain")
 import("core.cache.detectcache")
-import("core.cache.localcache")
-import("core.package.package")
 import("core.project.rule")
 import("core.project.config")
 import("core.project.project")
@@ -199,20 +197,7 @@ function main(opt)
 
     -- config it first
     local targetnames, group_pattern = action_utils.get_targets_and_group()
-    task.run("config", {}, {disable_dump = true})
-
-    -- Cached configurations skip fetch, but still consume the same files.
-    for _, dir in ipairs(localcache.get("references", "packages") or {}) do
-        if package.in_store(dir) then
-            package.with_installdir(dir, function ()
-                if os.isfile(package.installed_manifest(dir)) then
-                    package.use(dir)
-                elseif os.isfile(path.join(dir, "manifest.pending")) then
-                    raise("incomplete package installation: %s, reconfigure the project", dir)
-                end
-            end)
-        end
-    end
+    task.run("config", {}, {disable_dump = true, retain_packages = true})
 
     -- check target names
     if targetnames then

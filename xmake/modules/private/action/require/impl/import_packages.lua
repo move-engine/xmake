@@ -36,11 +36,8 @@ function main(requires, opt)
 
         -- get import path
         local installdir = instance:installdir({readonly = true})
-        local rootdir = core_package.installdir()
-        local importpath, count = installdir:replace(rootdir, packagedir, {plain = true})
-
-        -- import this package
-        if importpath and count == 1 then
+        if core_package.in_store(installdir) then
+            local importpath = path.join(packagedir, path.relative(installdir, core_package.installdir()))
             print("importing %s-%s %s", instance:displayname(), instance:version_str(), package.get_configs_str(instance))
             cprint("  ${yellow}<-${clear} %s", importpath)
             core_package.with_installdir(installdir, function ()

@@ -22,7 +22,7 @@
 import("core.base.option")
 import("core.base.hashset")
 import("core.package.package")
-import("core.cache.localcache")
+import("lib.lua.pcall")
 
 -- get package configs string
 function _get_package_configs_str(manifest_file)
@@ -50,13 +50,12 @@ end
 function _has_reference_from_project(projectdir, packagedir)
     local project_references_file = path.join(projectdir, ".xmake", os.host(), os.arch(), "cache", "references")
     if os.isfile(project_references_file) then
-        local references = io.load(project_references_file)
-        if references and references.packages then
-            local packages = hashset.from(references.packages)
-            if packages:has(packagedir) then
-                return true
-            end
+        local ok, references = pcall(io.load, project_references_file)
+        if not ok or type(references) ~= "table" or type(references.packages) ~= "table" then
+            -- A concurrent configuration may be rewriting its local cache.
+            return true
         end
+        return hashset.from(references.packages):has(packagedir)
     end
 end
 
@@ -75,7 +74,16 @@ function _candidate(dir, clean, remove)
         status = "unused"
         local file = path.join(dir, "references.txt")
         if os.isfile(file) then
-            for projectdir in pairs(io.load(file)) do
+            local ok, references = pcall(io.load, file)
+            if not ok or type(references) ~= "table" then
+                -- Unknown ownership is not evidence of an unused installation.
+                if clean then
+                    return
+                end
+                references = {}
+                status = "invalid"
+            end
+            for projectdir in pairs(references) do
                 if os.isdir(projectdir) and _has_reference_from_project(projectdir, dir) then
                     if clean then
                         return

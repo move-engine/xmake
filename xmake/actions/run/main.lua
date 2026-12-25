@@ -281,6 +281,7 @@ function main()
         task.run("build", {target = option.get("target"), all = option.get("all")}, {disable_dump = true})
     else
         -- it will call on_config, we need to avoid repeat call it when autobuild is enabled.
+        project.retain_packages()
         project.load_targets()
     end
 

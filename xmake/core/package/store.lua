@@ -55,6 +55,11 @@ end
 -- A successful lookup can precede saving the project's reverse reference by
 -- several builds. Keep a shared use lock through the rest of this invocation.
 function store.use(dir)
+    -- Validation can discover tools in its own provisional installation.
+    -- The writer already excludes cleanup; do not retain a failed attempt.
+    if owners[dir] and owners[dir].pending then
+        return
+    end
     if not readers[dir] then
         local lock = assert(io.openlock(dir .. ".use"))
         assert(lock:lock({shared = true}))
@@ -97,6 +102,9 @@ local function save(file, data)
 end
 
 function store.reference(dir)
+    if owners[dir] and owners[dir].pending then
+        return
+    end
     local projectdir = os.projectdir()
     if projectdir and os.isdir(projectdir) then
         local file = path.join(dir, "references.txt")
