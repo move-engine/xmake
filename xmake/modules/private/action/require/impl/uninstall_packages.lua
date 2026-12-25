@@ -20,6 +20,7 @@
 
 -- imports
 import("core.cache.localcache")
+import("core.package.package", {alias = "core_package"})
 import("private.action.require.impl.package")
 
 -- uninstall packages
@@ -42,10 +43,14 @@ function main(requires, opt)
     -- remove all packages
     local packages = {}
     for _, instance in ipairs(package.load_packages(requires, opt)) do
-        if os.isfile(instance:manifest_file()) then
-            table.insert(packages, instance)
-        end
-        os.tryrm(instance:installdir())
+        local dir = instance:installdir({readonly = true})
+        core_package.with_installdir(dir, function ()
+            if os.isfile(instance:manifest_file()) then
+                table.insert(packages, instance)
+            end
+            instance:prepare_reinstall()
+            os.rm(dir)
+        end)
     end
     return packages
 end

@@ -154,13 +154,18 @@ function sandbox_lib_detect_find_program._find_from_packages(name, opt)
     -- get the manifest file of package, e.g. ~/.xmake/packages/g/git/1.1.12/ed41d5327fad3fc06fe376b4a94f62ef/manifest.txt
     opt = opt or {}
     local installdir = opt.installdir or path.join(package.installdir(), name:sub(1, 1), name, opt.require_version, opt.buildhash)
-    local manifest_file = path.join(installdir, "manifest.txt")
+    return package.with_installdir(installdir, sandbox_lib_detect_find_program._find_installed, installdir, name, opt)
+end
+
+function sandbox_lib_detect_find_program._find_installed(installdir, name, opt)
+    local manifest_file = package.installed_manifest(installdir)
     if not os.isfile(manifest_file) then
         return
     end
 
-    -- get install directory of this package
-    local installdir = path.directory(manifest_file)
+    if package.in_store(installdir) then
+        package.use(installdir)
+    end
 
     -- init paths
     local paths = {}

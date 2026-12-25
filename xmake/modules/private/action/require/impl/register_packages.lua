@@ -167,7 +167,7 @@ function main(packages)
     for _, instance in ipairs(packages) do
         if not instance:is_system() and not instance:is_thirdparty() then
             local installdir = instance:installdir({readonly = true})
-            if os.isdir(installdir) then
+            if instance:exists() and os.isfile(instance:manifest_file()) then
                 table.insert(references, installdir)
             end
         end

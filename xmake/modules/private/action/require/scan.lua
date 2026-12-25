@@ -38,9 +38,12 @@ function _scan_package(packagedir)
         -- show package hash
         for _, hashdir in ipairs(os.dirs(path.join(versiondir, "*"))) do
             local hash = path.filename(hashdir)
-            local references_file = path.join(hashdir, "references.txt")
+            local references, manifest = package.with_installdir(hashdir, function ()
+                local refs = path.join(hashdir, "references.txt")
+                local file = path.join(hashdir, "manifest.txt")
+                return os.isfile(refs) and io.load(refs), os.isfile(file) and io.load(file)
+            end)
             local referenced = false
-            local references = os.isfile(references_file) and io.load(references_file) or nil
             if references then
                 for projectdir, refdate in pairs(references) do
                     if os.isdir(projectdir) then
@@ -49,8 +52,6 @@ function _scan_package(packagedir)
                     end
                 end
             end
-            local manifest_file = path.join(hashdir, "manifest.txt")
-            local manifest = os.isfile(manifest_file) and io.load(manifest_file) or nil
             cprintf("  -> ${yellow}%s${clear}: ${green}%s, %s", hash, manifest and manifest.plat or "", manifest and manifest.arch or "")
             if os.emptydir(hashdir) then
                 cprintf(", ${red}empty")

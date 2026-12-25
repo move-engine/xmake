@@ -365,6 +365,8 @@ force to build in current directory via run `xmake -P .`]], os.projectdir())
             else
                 register_packages()
             end
+        elseif opt.retain_packages then
+            project.retain_packages()
         end
 
         -- check target and ensure to load all targets, @note we must load targets after installing required packages,
