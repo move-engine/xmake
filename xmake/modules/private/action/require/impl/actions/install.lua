@@ -29,6 +29,7 @@ import("core.platform.platform")
 import("lib.detect.find_file")
 import("utils.archive.merge_staticlib")
 import("private.tools.ccache")
+import("private.action.require.impl.package", {alias = "packages"})
 import("private.action.require.impl.actions.test")
 import("private.action.require.impl.actions.patch_sources")
 import("private.action.require.impl.actions.download_resources")
@@ -335,7 +336,7 @@ end
 
 -- clear install directory
 function _clear_installdir(package)
-    os.tryrm(package:installdir())
+    os.rm(package:installdir())
     os.tryrm(_get_installdir_failed(package))
 end
 
@@ -393,12 +394,6 @@ end
 
 -- leave working directory
 function _leave_workdir(package, oldir)
-
-    -- clean the empty package directory
-    local installdir = package:installdir()
-    if os.emptydir(installdir) then
-        os.tryrm(installdir)
-    end
 
     -- unlock this package
     package:unlock()
@@ -489,9 +484,33 @@ end
 -- @param package  the package instance
 --
 function main(package)
+    -- Cache first, then variant, in the same order as the fetch jobs.
     local oldir = _enter_workdir(package)
+    local dir = package:installdir({readonly = true})
+    local result
+    try
+    {
+        function ()
+            result = core_package.with_installdir(dir, _install, package, dir)
+        end,
+        finally
+        {
+            function (ok, errors)
+                _leave_workdir(package, oldir)
+                if not ok then
+                    raise(errors)
+                end
+            end
+        }
+    }
+    return result
+end
 
-    -- install it
+function _install(package, dir)
+    local installing = not package:is_thirdparty() and packages.needs_install(package)
+    if installing then
+        package:prepare_reinstall()
+    end
     local ok = true
     local oldenvs = os.getenvs()
     local package_tipname = _get_package_tipname(package)
@@ -509,11 +528,11 @@ function main(package)
             else
 
                 -- build and install package to the install directory
-                local force_reinstall = package:policy("package.install_always") or package:data("force_reinstall") or option.get("force")
-                if force_reinstall or not package:manifest_load() then
+                if installing then
 
                     -- clear install directory
                     _clear_installdir(package)
+                    package:begin_install()
 
                     -- download package resources
                     download_resources(package)
@@ -578,6 +597,7 @@ function main(package)
 
                 -- test it
                 test(package)
+                package:manifest_publish()
             end
 
             -- leave the package environments
@@ -592,6 +612,12 @@ function main(package)
         {
             function (errors)
 
+                -- A waiting installer can be reusing another project's valid
+                -- installation. A local fetch error must not tear it down.
+                if not installing and core_package.in_store(dir) then
+                    os.setenvs(oldenvs)
+                    raise(errors)
+                end
                 -- show or save the last errors
                 local errorfile = path.join(package:installdir("logs"), "install.txt")
                 if errors then
@@ -660,6 +686,5 @@ function main(package)
         }
     }
 
-    _leave_workdir(package, oldir)
     return ok
 end

@@ -38,6 +38,7 @@ local select_script  = require("base/private/select_script")
 local is_cross       = require("base/private/is_cross")
 local memcache       = require("cache/memcache")
 local addon          = require("package/addon")
+local store          = require("package/store")
 local toolchain      = require("tool/toolchain")
 local compiler       = require("tool/compiler")
 local linker         = require("tool/linker")
@@ -424,11 +425,7 @@ function _instance:use_precompiled_artifacts(artifacts_info)
         if not rootdir then
             os.raise("package(%s): manifest.txt not found when installing artifacts!", package:displayname())
         end
-        os.cp(path.join(rootdir, "*"), package:installdir(), {symlink = true})
-        local manifest = package:manifest_load()
-        if not manifest then
-            os.raise("package(%s): load manifest.txt failed when installing artifacts!", package:displayname())
-        end
+        local manifest = package:copy_artifacts(rootdir)
         if manifest.vars then
             for k, v in pairs(manifest.vars) do
                 package:set(k, v)
@@ -1006,38 +1003,111 @@ function _instance:rulesdir()
     return rulesdir or nil
 end
 
+-- Addons, embedded packages and project-local installs have different owners.
+function package.in_store(dir)
+    return dir:startswith(package.installdir() .. path.sep())
+end
+
+function package.with_installdir(dir, callback, ...)
+    if package.in_store(dir) then
+        return store.locked(dir, callback, ...)
+    end
+    return callback(...)
+end
+
+package.installdir_busy = store.busy
+package.installed_manifest = store.manifest
+package.reference = store.reference
+package.use = store.use
+
 -- get the references info of this package
 function _instance:references()
-    local references_file = path.join(self:installdir({readonly = true}), "references.txt")
-    if os.isfile(references_file) then
-        local references, errors = io.load(references_file)
-        if not references then
-            os.raise(errors)
+    local dir = self:installdir({readonly = true})
+    return package.with_installdir(dir, function ()
+        local file = path.join(dir, "references.txt")
+        if os.isfile(file) then
+            return assert(io.load(file))
         end
-        return references
-    end
+    end)
 end
 
 -- get the manifest file of this package
 function _instance:manifest_file()
-    return path.join(self:installdir({readonly = true}), "manifest.txt")
+    return store.manifest(self:installdir({readonly = true}))
 end
 
 -- load the manifest file of this package
 function _instance:manifest_load()
-    local manifest = self._MANIFEST
-    if not manifest then
-        local manifest_file = self:manifest_file()
-        if os.isfile(manifest_file) then
-            local errors = nil
-            manifest, errors = io.load(manifest_file)
-            if not manifest then
-                os.raise(errors)
-            end
-            self._MANIFEST = manifest
+    if self._MANIFEST then
+        return self._MANIFEST
+    end
+    local dir = self:installdir({readonly = true})
+    return package.with_installdir(dir, function ()
+        local file = self:manifest_file()
+        if os.isfile(file) then
+            self._MANIFEST = assert(io.load(file))
+            return self._MANIFEST
+        end
+    end)
+end
+
+function _instance:manifest_reload()
+    self._MANIFEST = nil
+    return self:manifest_load()
+end
+
+function _instance:prepare_reinstall()
+    local dir = self:installdir({readonly = true})
+    if package.in_store(dir) then
+        if store.busy(dir, true) then
+            os.raise("package is in use: %s", dir)
+        end
+        -- Unpublish before deleting any payload, including on forced rebuilds.
+        local file = self:manifest_file()
+        if os.isfile(file) then
+            assert(os.rm(file))
+        end
+        self._MANIFEST = nil
+    end
+end
+
+-- A hook may identify an installation from its files alone. Mark the prefix
+-- incomplete before any hook can put files there, even before manifest_save.
+function _instance:begin_install()
+    local dir = self:installdir()
+    if package.in_store(dir) then
+        assert(io.writefile(path.join(dir, "manifest.pending"), ""))
+    end
+end
+
+-- An archive's manifest describes the input, not a tested installation.
+function _instance:copy_artifacts(rootdir)
+    local manifest = assert(io.load(path.join(rootdir, "manifest.txt")))
+    for _, file in ipairs(os.filedirs(path.join(rootdir, "*"))) do
+        local name = path.filename(file)
+        if name ~= "manifest.txt" and name ~= "manifest.pending" and name ~= "references.txt" then
+            assert(os.cp(file, self:installdir(), {symlink = true}))
         end
     end
+    self._MANIFEST = manifest
     return manifest
+end
+
+function _instance:import_artifacts(rootdir)
+    local dir = self:installdir({readonly = true})
+    self:prepare_reinstall()
+    assert(os.rm(dir))
+    self:begin_install()
+    local manifest = self:copy_artifacts(rootdir)
+    store.stage(dir, manifest)
+    store.publish(dir)
+end
+
+function _instance:manifest_publish()
+    local dir = self:installdir({readonly = true})
+    if package.in_store(dir) then
+        store.publish(dir)
+    end
 end
 
 -- save the manifest file of this package
@@ -1138,10 +1208,13 @@ function _instance:manifest_save()
     end
 
     -- save manifest
-    local ok, errors = io.save(self:manifest_file(), manifest, { orderkeys = true })
-    if not ok then
-        os.raise(errors)
+    local dir = self:installdir({readonly = true})
+    if package.in_store(dir) then
+        store.stage(dir, manifest)
+    else
+        assert(io.save(self:manifest_file(), manifest, {orderkeys = true}))
     end
+    self._MANIFEST = manifest
 end
 
 -- get the source configuration set
@@ -2063,6 +2136,26 @@ function _instance:find_package(name, opt)
                               includes = opt.includes})
 end
 
+-- A cached discovery must not resurrect a removed or interrupted installation.
+function _instance:_fetch_installed(fetch, opt)
+    local dir = self:installdir({readonly = true})
+    if not package.in_store(dir) then
+        return fetch(self, opt)
+    end
+    return store.locked(dir, function ()
+        if not os.isfile(self:manifest_file()) and os.isfile(path.join(dir, "manifest.pending")) then
+            return
+        end
+        self._MANIFEST = nil
+        opt.force = true
+        local result = fetch(self, opt)
+        if result and os.isfile(self:manifest_file()) then
+            store.reference(dir)
+        end
+        return result
+    end)
+end
+
 -- fetch the local package info
 --
 -- @param opt   the fetch option, e.g. {force = true, external = false, system = true}
@@ -2145,7 +2238,7 @@ function _instance:fetch(opt)
 
         -- only fetch it from the xmake repository first
         if not fetchinfo and system ~= true and not self:is_thirdparty() then
-            fetchinfo = self:_fetch_tool({require_version = self:version_str(), force = opt.force})
+            fetchinfo = self:_fetch_installed(self._fetch_tool, {require_version = self:version_str(), force = opt.force})
             if fetchinfo then
                 is_system = self._is_system
             end
@@ -2162,7 +2255,7 @@ function _instance:fetch(opt)
 
         -- only fetch it from the xmake repository first
         if not fetchinfo and system ~= true and not self:is_thirdparty() then
-            fetchinfo = self:_fetch_library({require_version = self:version_str(), external = external, force = opt.force})
+            fetchinfo = self:_fetch_installed(self._fetch_library, {require_version = self:version_str(), external = external, force = opt.force})
             if fetchinfo then
                 is_system = self._is_system
             end

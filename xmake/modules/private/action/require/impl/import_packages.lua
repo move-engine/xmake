@@ -35,7 +35,7 @@ function main(requires, opt)
     for _, instance in ipairs(package.load_packages(requires, opt)) do
 
         -- get import path
-        local installdir = instance:installdir()
+        local installdir = instance:installdir({readonly = true})
         local rootdir = core_package.installdir()
         local importpath, count = installdir:replace(rootdir, packagedir, {plain = true})
 
@@ -43,8 +43,9 @@ function main(requires, opt)
         if importpath and count == 1 then
             print("importing %s-%s %s", instance:displayname(), instance:version_str(), package.get_configs_str(instance))
             cprint("  ${yellow}<-${clear} %s", importpath)
-            os.tryrm(installdir)
-            os.cp(importpath, installdir, {symlink = true})
+            core_package.with_installdir(installdir, function ()
+                instance:import_artifacts(importpath)
+            end)
             table.insert(packages, instance)
         end
     end

@@ -1602,10 +1602,16 @@ function _compatible_with_previous_librarydeps(package, opt)
     if not is_compatible and #compatible_tips > 0 then
         package:data_set("librarydeps.compatible_tips", compatible_tips)
     end
-    if not is_compatible then
-        package:data_set("force_reinstall", true)
-    end
     return is_compatible
+end
+
+-- Re-evaluate the dependency decision using the manifest found under the
+-- installation lock. Another installer may already have replaced it.
+function needs_install(package)
+    if not package:manifest_reload() or option.get("force") or package:policy("package.install_always") then
+        return true
+    end
+    return not _compatible_with_previous_librarydeps(package)
 end
 
 -- get possible package
@@ -1821,7 +1827,7 @@ function load_packages(requires, opt)
     if not table.empty(resolvedinfo) then
         for _, package in ipairs(packages) do
             local installdir = package:installdir({readonly = true})
-            if os.isdir(installdir) and os.emptydir(installdir) then
+            if not core_package.in_store(installdir) and os.isdir(installdir) and os.emptydir(installdir) then
                 os.tryrm(installdir, {emptydirs = true})
             end
         end

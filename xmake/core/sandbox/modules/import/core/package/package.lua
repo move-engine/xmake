@@ -34,6 +34,12 @@ sandbox_core_package_package.targetplat = package.targetplat
 sandbox_core_package_package.targetarch = package.targetarch
 sandbox_core_package_package.apis       = package.apis
 sandbox_core_package_package.new        = package.new
+sandbox_core_package_package.with_installdir = package.with_installdir
+sandbox_core_package_package.in_store = package.in_store
+sandbox_core_package_package.installdir_busy = package.installdir_busy
+sandbox_core_package_package.installed_manifest = package.installed_manifest
+sandbox_core_package_package.reference = package.reference
+sandbox_core_package_package.use = package.use
 
 -- load the package from the project file
 function sandbox_core_package_package.load_from_project(packagename)
