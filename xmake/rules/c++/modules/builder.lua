@@ -160,6 +160,13 @@ function _in_project_generator()
     return val ~= nil and val ~= ""
 end
 
+-- GCC builds the BMI and object in one job. Publish the record only once
+-- both outputs are ready, not when a recursive check first requests the job.
+function save_module_dependencies(target, module, dependinfo)
+    depend.save(dependinfo, target:dependfile(module.bmifile or module.objectfile))
+    support.memcache():set2(target:fullname(), "should_build_" .. module.sourcefile, true)
+end
+
 -- should we build this module or headerunit ?
 function should_build(target, module)
 
@@ -188,12 +195,21 @@ function should_build(target, module)
         local dependinfo = {}
         -- GCC's scan tracks headers from the global module fragment. Ordinary
         -- translation units keep their compiler-generated object dependencies.
+        local gcc = target:has_tool("cxx", "gcc", "gxx")
+        local gcc_module = gcc and (module.bmifile or support.has_module_extension(module.sourcefile))
         local scandependinfo
-        if not module.headerunit and (module.bmifile or support.has_module_extension(module.sourcefile))
-            and target:has_tool("cxx", "gcc", "gxx") then
+        if gcc_module and not module.headerunit then
             scandependinfo = depend.load(target:dependfile(module.sourcefile))
         end
         dependinfo.files = scandependinfo and table.unique(scandependinfo.files) or {module.sourcefile}
+        if gcc_module then
+            -- The provider may have finished in a previous, interrupted build.
+            -- Track the actual BMI selected for this target, including reused BMIs.
+            for name, dep in pairs(module.deps) do
+                local mapped_dep = mapper.get(target, dep.headerunit and name .. dep.key or name)
+                table.insert(dependinfo.files, mapped_dep.bmifile)
+            end
+        end
         table.sort(dependinfo.files)
         dependinfo.values = {compinst:program(), compflags}
         if module.bmifile and not module.headerunit and support.has_two_phase_compilation_support(target) then
@@ -208,36 +224,36 @@ function should_build(target, module)
         local is_std = path.basename(module.sourcefile) == "std" or path.basename(module.sourcefile) == "std.compat"
         local rebuild = target:is_rebuilt() and not from_package and not is_std
         local old_dependinfo = rebuild and {} or (depend.load(dependfile) or {})
-        if scandependinfo then
+        if gcc_module then
             dependinfo.timecache = true
         else
             old_dependinfo.files = {module.sourcefile}
         end
 
-        -- need build this object?
         local dryrun = option.get("dry-run")
-        if dryrun or depend.is_changed(old_dependinfo, dependinfo) then
-            depend.save(dependinfo, dependfile)
-            memcache:set2(target:fullname(), "should_build_" .. module.sourcefile, true)
-            profiler.leave(target:fullname(), "c++ modules", "builder", "check if " .. (module.name or module.sourcefile) .. " should be rebuilt")
-            return true
-        end
-
-        -- force rebuild a module if any of its module dependency is rebuilt
-        for dep_name, dep_module in table.orderpairs(module.deps) do
-            local mapped_dep = mapper.get(target, dep_module.headerunit and dep_name .. dep_module.key or dep_name)
-
-            if should_build(target, mapped_dep) then
-                depend.save(dependinfo, dependfile)
-                memcache:set2(target:fullname(), "should_build_" .. module.sourcefile, true)
-                profiler.leave(target:fullname(), "c++ modules", "builder", "check if " .. (module.name or module.sourcefile) .. " should be rebuilt")
-                return true, true
+        local build = dryrun or depend.is_changed(old_dependinfo, dependinfo) or false
+        local because_of_dependencies
+        if not build then
+            for name, dep in table.orderpairs(module.deps) do
+                local mapped_dep = mapper.get(target, dep.headerunit and name .. dep.key or name)
+                if should_build(target, mapped_dep) then
+                    build = true
+                    because_of_dependencies = true
+                    break
+                end
             end
         end
 
-        memcache:set2(target:fullname(), "should_build_" .. module.sourcefile, false)
         profiler.leave(target:fullname(), "c++ modules", "builder", "check if " .. (module.name or module.sourcefile) .. " should be rebuilt")
-        return false
+        if build and not dryrun then
+            if gcc_module then
+                return true, because_of_dependencies, dependinfo
+            elseif not gcc then
+                depend.save(dependinfo, dependfile)
+            end
+        end
+        memcache:set2(target:fullname(), "should_build_" .. module.sourcefile, build)
+        return build, because_of_dependencies
     end
     profiler.leave(target:fullname(), "c++ modules", "builder", "check if " .. (module.name or module.sourcefile) .. " should be rebuilt")
     return _should_build

@@ -61,7 +61,7 @@ function _get_headerunit_mappername(sourcefile)
 end
 
 -- do compile
-function _compile(target, flags, module, opt)
+function _compile(target, flags, module, opt, dependinfo)
 
     opt = opt or {}
     local sourcefile = opt.headerunit and _get_headerunit_sourcefile(module) or module.sourcefile
@@ -91,6 +91,9 @@ function _compile(target, flags, module, opt)
     -- do compile
     if not dryrun then
         assert(compinst:compile(sourcefile, outputfile, {target = target, compflags = flags}))
+        if dependinfo then
+            save_module_dependencies(target, module, dependinfo)
+        end
     end
 end
 
@@ -219,7 +222,7 @@ function make_module_job(target, module, opt)
         target:fileconfig_add(module.sourcefile, {force = {cxxflags = {module_mapperflag .. module_mapper}}})
     end
 
-    local build = should_build(target, module)
+    local build, _, dependinfo = should_build(target, module)
     local bmi = opt and opt.bmi
     local objectfile = opt and opt.objectfile
 
@@ -247,8 +250,8 @@ function make_module_job(target, module, opt)
                     table.insert(flags, module_onlyflag)
                 end
             end
-            _compile(target, flags, module, table.join(opt or {}, {mapper_file = module_mapper}))
-        else
+            _compile(target, flags, module, table.join(opt or {}, {mapper_file = module_mapper}), dependinfo)
+        elseif not dryrun then
             os.tryrm(module.objectfile) -- force rebuild for .cpp files
         end
     end
@@ -300,12 +303,12 @@ end
 
 -- build headerunit file for batchjobs / jobgraph
 function make_headerunit_job(target, headerunit, opt)
-    local build = should_build(target, headerunit)
+    local build, _, dependinfo = should_build(target, headerunit)
     if build then
         local headerunit_mapper = _generate_headerunit_modulemapper_file(target, headerunit)
         _compile(target,
                  _make_headerunitflags(target, headerunit_mapper, headerunit),
-                 headerunit, table.join(opt, {mapper_file = headerunit_mapper, headerunit = true}))
+                 headerunit, table.join(opt, {mapper_file = headerunit_mapper, headerunit = true}), dependinfo)
     end
 end
 
