@@ -6,11 +6,11 @@ end
 
 function _output(pattern)
     local files = os.files(pattern)
-    assert(#files == 1, "expected one output for %s, got %s", pattern, files)
+    assert(#files == 1, "expected one output for %s, got %d", pattern, #files)
     return files[1]
 end
 
-function _build()
+function _build(opt)
     os.mkdir("build")
     os.tryrm("build/fail.h")
     _write_provider(1)
@@ -54,7 +54,8 @@ export constexpr int b_value = a_value + 10;
 
     -- A failed compile normally removes outputs. Restore only the old artifacts
     -- to model interruption before cleanup, leaving Xmake's dependency state alone.
-    local object = _output("build/.objs/app/**/b.cppm.o")
+    local object_suffix = opt.platform == "mingw" and ".obj" or ".o"
+    local object = _output("build/.objs/app/**/b.cppm" .. object_suffix)
     os.cp(b, "build/old.gcm")
     os.cp(object, "build/old.o")
     os.sleep(1100)
