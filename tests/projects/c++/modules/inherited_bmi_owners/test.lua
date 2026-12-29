@@ -4,6 +4,14 @@ import("core.base.json")
 import("core.base.semver")
 import("lib.detect.find_tool")
 
+local mingw = is_subhost("windows") or is_subhost("msys")
+local platform = mingw and "mingw" or nil
+local object_suffix = mingw and ".obj" or ".o"
+
+function _binary(target)
+    return path.join("build", "bin", target .. (mingw and ".exe" or ""))
+end
+
 function _build_target(target)
     local output, errors = os.iorunv(os.programfile(), {"build", "-j1", "-vD", target})
     return colors.ignore(output .. (errors or ""))
@@ -34,9 +42,9 @@ end
 -- Read the mapper file passed to the owner's real GCC compile command.
 function _mapped_to(output, target, source, module, bmi)
     local flag = "-fmodule-mapper="
-    local objectdir = "build/.objs/" .. target .. "/"
+    local objectdir = path.join("build", ".objs", target) .. path.sep()
     for line in output:gmatch("[^\r\n]+") do
-        if line:find(flag, 1, true) and line:find(objectdir, 1, true) and line:find(source, 1, true) then
+        if line:find(flag, 1, true) and line:find(objectdir, 1, true) and line:find(path.translate(source), 1, true) then
             local mapperfile, compiles_source
             for _, arg in ipairs(os.argv(line)) do
                 if arg:startswith(flag) then
@@ -48,7 +56,7 @@ function _mapped_to(output, target, source, module, bmi)
             if mapperfile and compiles_source then
                 local mapper = io.readfile(mapperfile)
                 for mapping in mapper:gmatch("[^\r\n]+") do
-                    if mapping == module .. " " .. bmi then
+                    if path.unix(mapping) == module .. " " .. path.unix(bmi) then
                         return
                     end
                 end
@@ -60,7 +68,7 @@ function _mapped_to(output, target, source, module, bmi)
 end
 
 function _links(output, target, object)
-    local binary = path.join("build", "bin", target)
+    local binary = _binary(target)
     for line in output:gmatch("[^\r\n]+") do
         if line:find("-o ", 1, true) and line:find(binary, 1, true) then
             local args = os.argv(line)
@@ -93,7 +101,7 @@ function _build_activation()
     _only("build/.gens/library/**/owner_a.gcm")
     _only("build/.gens/library/**/owner_b.gcm")
     _absent("build/.gens/middle/**/*.gcm")
-    _absent("build/.objs/middle/**/*.o")
+    _absent("build/.objs/middle/**/*" .. object_suffix)
 
     -- No C++ import triggers this. The executable calls M through C linkage.
     local output = _build_target("no_import")
@@ -104,15 +112,15 @@ function _build_activation()
     _only("build/.gens/middle/**/owner_m.gcm")
     _mapped_to(output, "middle", "m.cppm", "owner_a", a)
     _mapped_to(output, "middle", "a.cppm", "owner_b", b)
-    _links(output, "no_import", _only("build/.objs/middle/**/m.cppm.o"))
+    _links(output, "no_import", _only("build/.objs/middle/**/m.cppm" .. object_suffix))
     _absent("build/.gens/no_import/**/*.gcm")
-    os.execv(path.absolute("build/bin/no_import"), {})
+    os.execv(path.absolute(_binary("no_import")), {})
 end
 
 function _compat_source(program)
     local manifest = os.iorunv(program, {"-print-file-name=libstdc++.modules.json"}):trim()
     if not os.isfile(manifest) then
-        local library = os.iorunv(program, {"-print-file-name=libstdc++.so"}):trim()
+        local library = os.iorunv(program, {"-print-file-name=libstdc++" .. (mingw and ".dll" or ".so")}):trim()
         manifest = path.join(path.directory(library), "libstdc++.modules.json")
     end
     if os.isfile(manifest) then
@@ -130,7 +138,7 @@ end
 
 function _build_std_compat(source)
     local bmi_pattern = "build/.gens/**/std.compat.gcm"
-    local obj_pattern = "build/.objs/**/" .. path.filename(source) .. ".o"
+    local obj_pattern = "build/.objs/**/" .. path.filename(source) .. object_suffix
     local function no_compat()
         _absent(bmi_pattern)
         _absent(obj_pattern)
@@ -147,7 +155,7 @@ function _build_std_compat(source)
     output = _build_target("direct")
     _reuses(output, "direct", source, "foo")
     no_compat()
-    os.execv(path.absolute("build/bin/direct"), {})
+    os.execv(path.absolute(_binary("direct")), {})
 
     -- The std.compat provider is still cold. Scanning an inactive importer must not request it.
     output = _build_target("inactive")
@@ -166,12 +174,12 @@ int main() { return static_cast<int>(::strlen("xmake")) == foo_value() ? 0 : 1; 
     _reuses(output, "direct", source, "foo")
     local bmi = _only(bmi_pattern)
     local object = _only(obj_pattern)
-    assert(bmi:startswith(path.absolute("build/.gens/foo") .. "/"), bmi)
-    assert(object:startswith(path.absolute("build/.objs/foo") .. "/"), object)
+    assert(bmi:startswith(path.absolute("build/.gens/foo") .. path.sep()), bmi)
+    assert(object:startswith(path.absolute("build/.objs/foo") .. path.sep()), object)
     _mapped_to(output, "direct", "build/direct.cpp", "std.compat", bmi)
     _links(output, "direct", object)
     assert(archive() == members, "downstream demand changed foo's archive members")
-    os.execv(path.absolute("build/bin/direct"), {})
+    os.execv(path.absolute(_binary("direct")), {})
 
     -- Reuse of M alone must request the same provider. Remove only its test outputs
     -- so the earlier direct build cannot satisfy this control by leaving them on disk.
@@ -184,21 +192,15 @@ int main() { return static_cast<int>(::strlen("xmake")) == foo_value() ? 0 : 1; 
     _mapped_to(output, "inactive", "compat_user.cppm", "std.compat", bmi)
     _links(output, "indirect", object)
     assert(archive() == members, "moduleonly activation changed foo's archive members")
-    os.execv(path.absolute("build/bin/indirect"), {})
+    os.execv(path.absolute(_binary("indirect")), {})
 end
 
 function test_activation(t)
-    if not is_host("linux") then
-        return t:skip("activation assertions use Linux GCC mapper and object paths")
-    end
     _fresh()
-    test_build.build_tests("gcc", {compiler = "gcc", version = test_build.gcc_min_ver(), build = _build_activation})
+    test_build.build_tests("gcc", {compiler = "gcc", platform = platform, version = test_build.gcc_min_ver(), build = _build_activation})
 end
 
 function test_std_compat(t)
-    if not is_host("linux") then
-        return t:skip("std.compat assertions require Linux GCC native scanning")
-    end
     local gxx = find_tool("gxx", {version = true})
     if not gxx or not gxx.version or semver.compare(gxx.version, "15") < 0 then
         return t:skip("std.compat requires GCC 15 or later with native scanning")
@@ -208,6 +210,6 @@ function test_std_compat(t)
         return t:skip("libstdc++ does not supply a std.compat module source")
     end
     _fresh()
-    test_build.build_tests("gcc", {compiler = "gcc", version = "15", stdmodule = true,
+    test_build.build_tests("gcc", {compiler = "gcc", platform = platform, version = "15", stdmodule = true,
         build = function () _build_std_compat(source) end})
 end

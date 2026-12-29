@@ -59,15 +59,15 @@ function required_bmis(targets, candidates)
                 collect(target, "headerfiles")
             end
             for _, dep in ipairs(target:orderdeps()) do
-                if dep:is_enabled() then
-                    if not depfiles[dep] then
-                        depfiles[dep] = true
-                        collect(dep, "installfiles", interface)
-                    end
-                    if headers and not depheaders[dep] then
-                        depheaders[dep] = true
-                        collect(dep, "headerfiles", interface)
-                    end
+                -- The installer reads interface declarations even when the
+                -- dependency disabled its own build during on_load.
+                if not depfiles[dep] then
+                    depfiles[dep] = true
+                    collect(dep, "installfiles", interface)
+                end
+                if headers and not depheaders[dep] then
+                    depheaders[dep] = true
+                    collect(dep, "headerfiles", interface)
                 end
             end
         end

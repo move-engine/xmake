@@ -1,4 +1,5 @@
 inherit(".test_base")
+import("private.core.base.match_copyfiles")
 
 function _write_a(value)
     io.writefile("build/inputs/a.cppm", "export module a;\nimport b;\nexport constexpr int a_value = b_value + " .. value .. ";\n")
@@ -54,8 +55,18 @@ function _build()
 end
 
 function main()
-    if is_host("linux") then
-        local opt = {compiler = "gcc", version = gcc_min_ver(), build = _build}
+    -- The ordinary removal pass matches substrings. Both an existing file
+    -- and a wildcard that expands to it remove the nested future output.
+    local file = path.join("build", "b.cppm")
+    for _, removal in ipairs({"b.cppm", "*.cppm"}) do
+        local selected = match_copyfiles(nil, "installfiles", nil, {candidates = {file}, copyfiles = {file, "__remove_" .. removal}})
+        assert(not (selected and selected[file]), "ignored removal of %s via %s", file, removal)
+    end
+    local opt = {compiler = "gcc", version = gcc_min_ver(), build = _build}
+    if is_subhost("windows") or is_subhost("msys") then
+        opt.platform = "mingw"
+    end
+    if is_host("linux") or opt.platform then
         build_tests("gcc", opt)
         opt.fallbackscanner = true
         build_tests("gcc", opt)

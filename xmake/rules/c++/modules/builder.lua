@@ -160,8 +160,8 @@ function _in_project_generator()
     return val ~= nil and val ~= ""
 end
 
--- GCC builds the BMI and object in one job. Publish the record only once
--- both outputs are ready, not when a recursive check first requests the job.
+-- Publish the record after the compiler produces the BMI (and, for GCC,
+-- its object), not when a recursive check first requests the job.
 function save_module_dependencies(target, module, dependinfo)
     depend.save(dependinfo, target:dependfile(module.bmifile or module.objectfile))
     support.memcache():set2(target:fullname(), "should_build_" .. module.sourcefile, true)
@@ -202,9 +202,11 @@ function should_build(target, module)
             scandependinfo = depend.load(target:dependfile(module.sourcefile))
         end
         dependinfo.files = scandependinfo and table.unique(scandependinfo.files) or {module.sourcefile}
-        if gcc_module then
-            -- The provider may have finished in a previous, interrupted build.
-            -- Track the actual BMI selected for this target, including reused BMIs.
+        -- A provider can finish in an earlier build while its importer was
+        -- unrequested. The recursive check only sees changes in this build.
+        local bmionly = support.is_bmionly(target, module.sourcefile)
+        local track_bmis = gcc_module or (bmionly and module.bmifile)
+        if track_bmis then
             for name, dep in pairs(module.deps) do
                 local mapped_dep = mapper.get(target, dep.headerunit and name .. dep.key or name)
                 table.insert(dependinfo.files, mapped_dep.bmifile)
@@ -216,7 +218,7 @@ function should_build(target, module)
             local bmi_mode = support.has_precompile_reduced_bmi_support(target) and support.get_modulesprecompilereducedbmiflag(target) or "--precompile"
             table.insert(dependinfo.values, bmi_mode)
         end
-        local objectfile_exists = (module.headerunit or support.is_bmionly(target, module.sourcefile)) and true or os.isfile(module.objectfile)
+        local objectfile_exists = module.headerunit or bmionly or os.isfile(module.objectfile)
         dependinfo.lastmtime = (os.isfile(module.bmifile or module.objectfile) and objectfile_exists) and os.mtime(dependfile) or 0
 
         local fileconfig = target:fileconfig(module.sourcefile)
@@ -224,7 +226,7 @@ function should_build(target, module)
         local is_std = path.basename(module.sourcefile) == "std" or path.basename(module.sourcefile) == "std.compat"
         local rebuild = target:is_rebuilt() and not from_package and not is_std
         local old_dependinfo = rebuild and {} or (depend.load(dependfile) or {})
-        if gcc_module then
+        if track_bmis then
             dependinfo.timecache = true
         else
             old_dependinfo.files = {module.sourcefile}
@@ -246,7 +248,7 @@ function should_build(target, module)
 
         profiler.leave(target:fullname(), "c++ modules", "builder", "check if " .. (module.name or module.sourcefile) .. " should be rebuilt")
         if build and not dryrun then
-            if gcc_module then
+            if track_bmis then
                 return true, because_of_dependencies, dependinfo
             elseif not gcc then
                 depend.save(dependinfo, dependfile)

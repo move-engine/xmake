@@ -1,4 +1,6 @@
 inherit(".test_base")
+import("core.base.semver")
+import("lib.detect.find_tool")
 
 function _main(imports, expression)
     io.writefile("build/main.cpp", imports .. [[
@@ -83,15 +85,48 @@ function _build()
     _build_and_check("launcher", "AB", "14")
 end
 
-function _msvc()
-    _inputs()
-    _main("import A;\n", "value.number + answer()")
-    os.exec("xmake -r -j4 launcher")
-    for _, name in ipairs({"A", "B", "C", "D"}) do
-        local expected = (name == "A" or name == "B") and 1 or 0
-        assert(#os.files("build/.gens/launcher/**/" .. name .. ".ifc") == expected, "unexpected MSVC output for %s", name)
+-- Clang and MSVC also pass transitive references from the consumer's map.
+function _references(opt)
+    local extension = opt.toolchain == "msvc" and ".ifc" or ".pcm"
+    local function outputs(target, expected)
+        local names = {}
+        for _, file in ipairs(os.files(path.join("build/.gens", target, "**" .. extension))) do
+            table.insert(names, path.basename(file))
+        end
+        table.sort(names)
+        assert(table.concat(names) == expected, "expected '%s' for %s, got '%s'", expected, target, table.concat(names))
     end
+    _inputs()
+    _main("", "0")
+    os.exec("xmake -r -j4 launcher")
+    outputs("launcher", "")
+    assert(os.iorun("xmake run launcher"):trim() == "0")
+
+    local output = os.iorun("xmake -rvD -j4 mixed")
+    assert(output:find("<mixed>%s+reuse%s+src[/\\]A%.cppm%s+from%s+<library>"), output)
+    outputs("mixed", "B")
+    local reference = "B=" .. os.files("build/.gens/mixed/**/B" .. extension)[1]
+    assert(path.unix(output):find(path.unix(reference), 1, true), output)
+    assert(os.iorun("xmake run mixed"):trim() == "24")
+
+    _main("import A;\n", "Selected::value + answer()")
+    os.exec("xmake -r -j4 launcher")
+    outputs("launcher", "AB")
     assert(os.iorun("xmake run launcher"):trim() == "4")
+
+    -- Only B changes while A is not requested. The alias in A fixes the
+    -- template argument when A is compiled, not when main reads the value.
+    os.sleep(1100)
+    _main("import B;\n", "base")
+    os.exec("xmake f --extra=y")
+    os.exec("xmake build launcher")
+    assert(os.iorun("xmake run launcher"):trim() == "12")
+    os.sleep(1100)
+    _main("import A;\n", "Selected::value")
+    os.exec("xmake build launcher")
+    assert(os.iorun("xmake run launcher"):trim() == "13")
+    output = os.iorun("xmake build launcher")
+    assert(not output:find("compiling", 1, true) and not output:find("linking", 1, true), output)
 end
 
 function main(_)
@@ -105,6 +140,16 @@ function main(_)
         build_tests("gcc", opt)
     end
     if is_subhost("windows") then
-        build_tests("msvc", {version = msvc_min_ver(), build = _msvc, flags = {"--extra=n"}})
+        build_tests("msvc", {version = msvc_min_ver(), build = _references, flags = {"--extra=n"}})
+    elseif is_host("linux") then
+        local clang = find_tool("clang", {version = true})
+        if clang and clang.version and semver.compare(clang.version, clang_min_ver()) >= 0 then
+            local opt = {compiler = "clang", version = clang_min_ver(), build = _references, flags = {"--extra=n"}}
+            build_tests("clang", opt)
+            build_tests("clang", table.join(opt, {two_phases = false}))
+            if semver.compare(clang.version, "23") >= 0 then
+                build_tests("clang", table.join(opt, {precompile_reduced_bmi = true}))
+            end
+        end
     end
 end

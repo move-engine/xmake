@@ -15,7 +15,8 @@ function _mapper(output, unit)
 end
 
 function _binding(mapper, name)
-    return mapper:match("\n" .. name .. " ([^\r\n]+)")
+    local file = mapper:match("\n" .. name .. " ([^\r\n]+)")
+    return file and path.unix(file)
 end
 
 function _build()

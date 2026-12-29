@@ -15,8 +15,10 @@ target("stage_exact")
     -- The private removal must not remove the interface request used by exact.
     remove_installfiles("build/.gens/exact/**/a.gcm")
     on_load(function (target)
-        local bmi = path.join("build/.gens/exact/rules/bmi/cache/interfaces", hash.strhash64("build/inputs/a.cppm"), "a.gcm")
+        local modulehash = hash.strhash64(path.join("build", "inputs", "a.cppm"))
+        local bmi = path.join("build/.gens/exact/rules/bmi/cache/interfaces", modulehash, "a.gcm")
         target:add("installfiles", path.absolute(bmi), {public = true, prefixdir = "exact"})
+        target:set("enabled", false) -- exact still installs this dependency's public files
     end)
 
 target("exact")
