@@ -34,6 +34,9 @@ import("plugins.project.utils.target_cmds", {rootdir = os.programdir()})
 import("rules.c++.modules.support", {alias = "module_support", rootdir = os.programdir()})
 import("private.utils.executable_path")
 
+-- These callers quote the whole argument after translating the path.
+local raw_pathopt = {raw = true}
+
 -- get cmake version
 function _get_cmake_version()
     local cmake_version = _g.cmake_version
@@ -122,11 +125,14 @@ end
 
 -- get relative unix path to the cmake path
 -- @see https://github.com/xmake-io/xmake/issues/2026
-function _get_relative_unix_path_to_cmake(filepath, outputdir)
+function _get_relative_unix_path_to_cmake(filepath, outputdir, opt)
     filepath = _translate_path(filepath, outputdir)
     filepath = path.unix(path.translate(filepath))
     if filepath and not path.is_absolute(filepath) then
         filepath = "${CMAKE_SOURCE_DIR}/" .. filepath
+    end
+    if opt and opt.raw then
+        return filepath
     end
     return os.args(filepath)
 end
@@ -224,7 +230,7 @@ function _get_cxxmodules_rules()
 end
 
 -- translate flag
-function _translate_flag(flag, outputdir)
+function _translate_flag(flag, outputdir, opt)
     if flag then
         if path.instance_of(flag) then
             flag = flag:clone():set(_get_relative_unix_path_to_cmake(flag:rawstr(), outputdir)):str()
@@ -235,7 +241,7 @@ function _translate_flag(flag, outputdir)
             elseif flag:startswith("-fmodule-file=") then
                 flag = "-fmodule-file=" .. _get_relative_unix_path_to_cmake(flag:sub(15), outputdir)
             elseif flag:startswith("-fmodule-mapper=") then
-                flag = "-fmodule-mapper=" .. _get_relative_unix_path_to_cmake(flag:sub(17), outputdir)
+                flag = "-fmodule-mapper=" .. _get_relative_unix_path_to_cmake(flag:sub(17), outputdir, opt)
             elseif flag:match("(.+)=(.+)") then
                 local k, v = flag:match("(.+)=(.+)")
                 if v and (v:endswith(".ifc") or v:endswith(".map")) then -- e.g. hello=xxx/hello.ifc
@@ -248,7 +254,7 @@ function _translate_flag(flag, outputdir)
 end
 
 -- translate flags
-function _translate_flags(flags, outputdir)
+function _translate_flags(flags, outputdir, opt)
     if not flags then
         return
     end
@@ -256,10 +262,10 @@ function _translate_flags(flags, outputdir)
     for _, flag in ipairs(flags) do
         if type(flag) == "table" and not path.instance_of(flag) then
             for _, v in ipairs(flag) do
-                table.insert(result, _translate_flag(v, outputdir))
+                table.insert(result, _translate_flag(v, outputdir, opt))
             end
         else
-            table.insert(result, _translate_flag(flag, outputdir))
+            table.insert(result, _translate_flag(flag, outputdir, opt))
         end
     end
     return result
@@ -305,7 +311,7 @@ function _get_flags_from_fileconfig(fileconfig, outputdir, name)
     if fileconfig.force then
         table.join2(flags, fileconfig.force[name])
     end
-    flags = _translate_flags(flags, outputdir)
+    flags = _translate_flags(flags, outputdir, raw_pathopt)
     if #flags > 0 then
         return flags
     end
@@ -1226,7 +1232,7 @@ function _get_command_string(cmd, outputdir)
         -- @see https://github.com/xmake-io/xmake/discussions/2156
         local argv = {}
         for _, v in ipairs(cmd.argv) do
-            table.insert(argv, _translate_flag(v, outputdir))
+            table.insert(argv, _translate_flag(v, outputdir, raw_pathopt))
         end
         local command = _escape_path(cmd.program) .. " " .. os.args(argv)
         if opt and opt.curdir then

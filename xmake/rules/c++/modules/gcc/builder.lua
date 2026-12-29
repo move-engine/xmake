@@ -21,12 +21,10 @@
 -- imports
 import("core.base.json")
 import("core.base.option")
-import("core.base.bytes")
 import("core.base.semver")
 import("utils.progress")
 import("private.action.build.object", {alias = "objectbuilder"})
 import("core.tool.compiler")
-import("core.project.config")
 import("core.project.depend")
 import("support")
 import(".mapper")
@@ -127,30 +125,31 @@ function _batchcmds_compile(batchcmds, target, flags, module, opt)
     batchcmds:compilev(flags, {compiler = compinst, sourcekind = "cxx", verbose = false})
 end
 
-function _module_map_cachekey(target)
-    local mode = config.mode()
-    return target:fullname() .. "module_mapper" .. (mode or "")
-end
-
--- write the mapper file only if its content has changed
---
--- the mapper file is recorded as a dependency of the object files by the compiler depfiles,
--- so we must not rewrite it with the same content, otherwise the new mtime will make all
--- dependent object files be rebuilt, e.g. after running project generators.
-function _write_mapper_file_if_changed(mapper_path, mapper_content)
+-- The mapper path is a saved compiler flag. Change it when the bindings change,
+-- not when os.tmpdir() rolls over. @see https://github.com/move-engine/xmake/issues/10
+function _write_mapper_file(target, module, mapper_content)
+    local mapperdir = target:data("cxx.modules.gcc.mapperdir")
+    if not mapperdir then
+        -- Projects can share an autogendir, and build.intermediate_directory can be disabled.
+        local key = hash.strhash128(os.projectdir() .. "\0" .. support.cachekey(target))
+        mapperdir = path.join(target:autogendir(), "rules", "bmi", "mappers", key)
+        target:data_set("cxx.modules.gcc.mapperdir", mapperdir)
+    end
+    local filename = support.get_modulehash(module.sourcefile) .. "-" .. hash.strhash128(mapper_content) .. ".mapper.txt"
+    local mapper_path = path.join(mapperdir, filename)
+    -- GCC also lists the mapper in object depfiles. Project generation must preserve its mtime.
     if not os.isfile(mapper_path) or io.readfile(mapper_path, {encoding = "binary"}) ~= mapper_content then
         io.writefile(mapper_path, mapper_content, {encoding = "binary"})
     end
+    return mapper_path
 end
 
 -- generate a module mapper file for build a headerunit
 function _generate_headerunit_modulemapper_file(target, headerunit)
-    local mapper_path = _get_modulemapper_file(target, headerunit)
     local sourcefile = _get_headerunit_mappername(headerunit.sourcefile)
     local mapper_content = "$root " .. path.directory(headerunit.sourcefile) .. "\n" ..
                            path.unix(sourcefile) .. " " .. path.unix(path.absolute(headerunit.bmifile)) .. "\n\n"
-    _write_mapper_file_if_changed(mapper_path, mapper_content)
-    return mapper_path
+    return _write_mapper_file(target, headerunit, mapper_content)
 end
 
 function _get_maplines(target, module)
@@ -185,42 +184,25 @@ function _get_maplines(target, module)
     return table.unique(maplines)
 end
 
-function _get_modulemapper_file(target, module)
-    return path.join(os.tmpdir(), hash.md5(bytes(target:fullname() .. "/" .. module.sourcefile)), path.filename(module.sourcefile) .. ".mapper.txt")
-end
-
--- generate a module mapper file for build a module
--- e.g
--- /usr/include/c++/11/iostream build/.gens/stl_headerunit/linux/x86_64/release/stlmodules/cache/iostream.gcm
--- hello build/.gens/stl_headerunit/linux/x86_64/release/rules/modules/cache/hello.gcm
---
-function _generate_modulemapper_file(target, module)
-    local maplines = _get_maplines(target, module)
-    local mapper_path = _get_modulemapper_file(target, module)
-    local mapper_content = {}
-    table.insert(mapper_content, "$root " .. path.unix(os.projectdir()))
-    for _, mapline in ipairs(maplines) do
-        table.insert(mapper_content, mapline)
+-- Attach the same mapper to real builds and generated commands before checking dependencies.
+function _append_modulemapper_flag(target, module)
+    if module.deps then
+        local maplines = _get_maplines(target, module)
+        table.insert(maplines, 1, "$root " .. path.unix(os.projectdir()))
+        local mapper_path = _write_mapper_file(target, module, table.concat(maplines, "\n") .. "\n")
+        local flag = support.get_modulemapperflag(target) .. mapper_path
+        target:fileconfig_add(module.sourcefile, {force = {cxxflags = {{flag}}}})
+        return mapper_path
     end
-    mapper_content = table.concat(mapper_content, "\n") .. "\n"
-    _write_mapper_file_if_changed(mapper_path, mapper_content)
-    return mapper_path
 end
 
 -- build module file for batchjobs / jobgraph
 function make_module_job(target, module, opt)
 
-    local module_mapperflag = support.get_modulemapperflag(target)
     local module_onlyflag = support.get_moduleonlyflag(target)
     local module_flag = support.get_modulesflag(target)
     local dryrun = option.get("dry-run")
-
-    -- generate and append module mapper file
-    local module_mapper
-    if module.deps then
-        module_mapper = _generate_modulemapper_file(target, module)
-        target:fileconfig_add(module.sourcefile, {force = {cxxflags = {module_mapperflag .. module_mapper}}})
-    end
+    local module_mapper = _append_modulemapper_flag(target, module)
 
     local build, _, dependinfo = should_build(target, module)
     local bmi = opt and opt.bmi
@@ -260,17 +242,9 @@ end
 -- build module file for batchcmds
 function make_module_buildcmds(target, batchcmds, module, opt)
 
-    local module_mapperflag = support.get_modulemapperflag(target)
     local module_onlyflag = support.get_moduleonlyflag(target)
     local module_flag = support.get_modulesflag(target)
-
-    local module_mapper
-    if module.deps then
-        module_mapper = _generate_modulemapper_file(target, module)
-        target:fileconfig_add(module.sourcefile, {force = {cxxflags = {module_mapperflag .. module_mapper}}})
-    end
-
-    -- generate and append module mapper file
+    local module_mapper = _append_modulemapper_flag(target, module)
     local build = should_build(target, module)
     local bmi = opt and opt.bmi
     local objectfile = opt and opt.objectfile
