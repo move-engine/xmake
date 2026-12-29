@@ -61,17 +61,18 @@ function main()
     -- Compare clean and warm selection with the actual output filesystem.
     local probe = path.join("build", "Probe", "x.gcm")
     os.mkdir(path.directory(probe))
-    os.rm(probe)
-    local function check_case(pattern)
+    local function check_case(pattern, candidate)
+        candidate = candidate or probe
+        os.rm(candidate)
         local function selected()
-            local files = match_copyfiles(nil, "installfiles", nil, {candidates = {probe}, copyfiles = {pattern}})
-            return files and files[probe] or false
+            local files = match_copyfiles(nil, "installfiles", nil, {candidates = {candidate}, copyfiles = {pattern}})
+            return files and files[candidate] or false
         end
         local clean = selected()
-        io.writefile(probe, "x")
+        io.writefile(candidate, "x")
         local actual = #os.files(pattern) > 0
         assert(clean == actual and selected() == actual, "case mismatch for %s", pattern)
-        os.rm(probe)
+        os.rm(candidate)
     end
     check_case("build/Probe/X.gcm")
     check_case("build/PROBE/x.gcm")
@@ -81,6 +82,20 @@ function main()
     check_case("build/PROBE/x.gcm")
     check_case("build/PROBE/*.gcm")
     check_case("build/Probe/*.gcm")
+    local absolute = path.absolute(probe)
+    local drive = absolute:match("^(%a):")
+    if drive then
+        local other = (drive == drive:upper() and drive:lower() or drive:upper()) .. absolute:sub(2)
+        check_case(other)
+        check_case(path.join(path.directory(other), "*.gcm"))
+    end
+    -- A long absolute parent can acquire a prefix during directory enumeration.
+    local longdir = path.absolute("build")
+    for _ = 1, 2 do
+        longdir = path.join(longdir, ("long"):rep(33))
+        os.mkdir(longdir)
+    end
+    check_case(path.join(longdir, "X.gcm"), path.join(longdir, "x.gcm"))
     -- The ordinary removal pass matches substrings. Both an existing file
     -- and a wildcard that expands to it remove the nested future output.
     local file = path.join("build", "b.cppm")

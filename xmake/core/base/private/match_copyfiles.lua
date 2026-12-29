@@ -48,8 +48,9 @@ local function _case_alias(index, actual, requested)
     local missing = false
     while actual ~= requested or missing do
         local parent = path.directory(actual)
-        if parent == actual then
-            return not os.fscase()
+        if not parent or parent == actual then
+            -- A drive letter has no parent entry. Its case does not matter.
+            return not missing or not os.fscase()
         end
         local name = path.filename(actual)
         local other = path.filename(requested)
@@ -62,7 +63,11 @@ local function _case_alias(index, actual, requested)
             if alias == nil and os.exists(actual) then
                 alias = os.exists(path.join(parent, other))
                 if alias then
-                    local _, count = os.find(parent, string.ipattern(path.pattern(actual)), 0, -1, nil, nil)
+                    -- The directory walk can add a long-path prefix to the parent.
+                    -- Match only the literal entry name, not the parent's spelling.
+                    local literal = name:gsub("(%W)", "%%%1")
+                    local pattern = "^.*" .. path.sep() .. string.ipattern(literal) .. "$"
+                    local _, count = os.find(parent, pattern, 0, -1, nil, nil)
                     alias = count == 1
                 end
                 index.aliases[actual] = alias
