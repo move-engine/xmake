@@ -432,26 +432,8 @@ function os.match(pattern, mode, opt)
         maxrecursion = opt.recursion
     end
 
-    -- support path instance
-    pattern = tostring(pattern)
-
-    -- get the excludes
-    local excludes = pattern:match("|.*$")
-    if excludes then excludes = excludes:split("|", {plain = true}) end
-
-    -- translate excludes
-    if excludes then
-        local _excludes = {}
-        for _, exclude in ipairs(excludes) do
-            local exclude = path.translate(exclude)
-            exclude = path.pattern(exclude)
-            table.insert(_excludes, exclude)
-        end
-        excludes = _excludes
-    end
-
-    -- translate path and remove some repeat separators
-    pattern = path.translate((pattern:gsub("|.*$", "")))
+    local excludes
+    pattern, excludes = os._match_pattern(pattern)
 
     -- translate mode
     if type(mode) == "string" then
@@ -480,18 +462,8 @@ function os.match(pattern, mode, opt)
         end
     end
 
-    -- remove "./" or '.\\' prefix
-    if pattern:sub(1, 2):find('%.[/\\]') then
-        pattern = pattern:sub(3)
-    end
-
-    -- get the root directory
-    local rootdir = pattern
-    local startpos = pattern:find("*", 1, true)
-    if startpos then
-        rootdir = rootdir:sub(1, startpos - 1)
-    end
-    rootdir = path.directory(rootdir .. "_") -- patch '_' to avoid getting incorrect directory for `/foo/*`
+    local rootdir, startpos
+    pattern, rootdir, startpos = os._match_root(pattern)
 
     -- compute the recursion level
     --
@@ -522,6 +494,29 @@ function os.match(pattern, mode, opt)
 
     -- find it
     return os.find(rootdir, pattern, recursion, mode, excludes, callback)
+end
+
+-- translate the source pattern and its root-relative exclusions
+function os._match_pattern(pattern)
+    pattern = tostring(pattern)
+    local excludes = pattern:match("|.*$")
+    if excludes then
+        excludes = excludes:split("|", {plain = true})
+        for i, exclude in ipairs(excludes) do
+            excludes[i] = path.pattern(path.translate(exclude))
+        end
+    end
+    return path.translate((pattern:gsub("|.*$", ""))), excludes
+end
+
+-- get the source spelling and walk root used by os.find
+function os._match_root(pattern)
+    if pattern:sub(1, 2):find('%.[/\\]') then
+        pattern = pattern:sub(3)
+    end
+    local startpos = pattern:find("*", 1, true)
+    local rootdir = startpos and pattern:sub(1, startpos - 1) or pattern
+    return pattern, path.directory(rootdir .. "_"), startpos -- keep the root for `/foo/*`
 end
 
 -- match directories

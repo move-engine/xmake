@@ -19,10 +19,143 @@
 --
 
 -- load modules
+local string = require("base/string")
 local table = require("base/table")
 local utils = require("base/utils")
 local path  = require("base/path")
 local os    = require("base/os")
+
+local function _index_candidates(candidates)
+    local index = {curdir = os.curdir(), files = {}, folded = {}}
+    for _, file in ipairs(candidates) do
+        local key = path.absolute(file, index.curdir)
+        local original = index.files[key]
+        index.files[key] = original and table.join(original, file) or file
+        if not original then
+            local lower = key:lower()
+            local folded = index.folded[lower]
+            index.folded[lower] = folded and table.join(folded, key) or key
+        end
+    end
+    return index
+end
+
+-- The output volume can have different case rules from os.tmpdir(). Two
+-- spellings that both exist can also be distinct entries (e.g. Probe/PROBE).
+-- Only inspect siblings for an ambiguous component, once per prepare.
+local function _case_alias(index, actual, requested)
+    index.aliases = index.aliases or {}
+    local missing = false
+    while actual ~= requested or missing do
+        local parent = path.directory(actual)
+        if not parent or parent == actual then
+            -- A drive letter has no parent entry. Its case does not matter.
+            return not missing or not os.fscase()
+        end
+        local name = path.filename(actual)
+        local other = path.filename(requested)
+        if missing and name == other then
+            -- For an output not yet built, probe an existing directory name.
+            other = name == name:lower() and name:upper() or name:lower()
+        end
+        if name ~= other then
+            local alias = index.aliases[actual]
+            if alias == nil and os.exists(actual) then
+                alias = os.exists(path.join(parent, other))
+                if alias then
+                    -- The directory walk can add a long-path prefix to the parent.
+                    -- Match only the literal entry name, not the parent's spelling.
+                    local literal = name:gsub("(%W)", "%%%1")
+                    local pattern = "^.*" .. path.sep() .. string.ipattern(literal) .. "$"
+                    local _, count = os.find(parent, pattern, 0, -1, nil, nil)
+                    alias = count == 1
+                end
+                index.aliases[actual] = alias
+            end
+            if alias == false then
+                return false
+            end
+            missing = alias == nil
+        end
+        actual, requested = parent, path.directory(requested)
+    end
+    return true
+end
+
+local function _candidate(index, file)
+    local key = path.absolute(file, index.curdir)
+    if index.files[key] then
+        return index.files[key]
+    end
+    local folded = index.folded[key:lower()]
+    if folded then
+        for _, actual in ipairs(table.wrap(folded)) do
+            if _case_alias(index, actual, key) then
+                return index.files[actual]
+            end
+        end
+        return nil, true
+    end
+end
+
+-- os.find skips an excluded directory only when the source pattern also matches it.
+local function _excluded(relative, prefix, pattern, excludes)
+    while true do
+        for _, exclude in ipairs(excludes) do
+            if relative:match(exclude) == relative then
+                return true
+            end
+        end
+        repeat
+            relative = path.directory(relative)
+            if relative == "." then
+                return false
+            end
+            local dir = prefix .. relative
+        until dir:match(pattern) == dir
+    end
+end
+
+local function _match_candidates(input, index)
+    local pattern, excludes = os._match_pattern(input)
+
+    -- A literal file wins over wildcard expansion and ignores exclusions.
+    local candidate, case_miss = _candidate(index, pattern)
+    if candidate then
+        return {pattern}
+    end
+    -- os.match falls through to a zero-depth pattern search for a missed
+    -- literal. Its pattern can fold case even on a case-sensitive volume.
+    if not pattern:find("[*?]") and (not case_miss or os.fscase()) then
+        return
+    end
+    if os.isfile(pattern) or os.isdir(pattern) then
+        return
+    end
+
+    local rootdir, startpos
+    pattern, rootdir, startpos = os._match_root(pattern)
+    pattern = path.pattern(pattern)
+    local root = path.absolute(rootdir, index.curdir)
+    local rootprefix = path.islastsep(root) and root or root .. path.sep()
+    local folded_root = rootprefix:lower()
+    local prefix = rootdir == "." and "" or (path.islastsep(rootdir) and rootdir or rootdir .. path.sep())
+    local srcpaths
+    for file in pairs(index.files) do
+        if file:startswith(rootprefix) or
+           (file:sub(1, #rootprefix):lower() == folded_root and _case_alias(index, file:sub(1, #root), root)) then
+            local relative = file:sub(#rootprefix + 1)
+            local srcpath = prefix .. relative
+            -- Without a star, os.match only visits files directly under the root.
+            if (startpos or not relative:find(path.sep(), 1, true)) and srcpath:match(pattern) == srcpath and
+               (not excludes or not _excluded(relative, prefix, pattern, excludes)) then
+                srcpaths = srcpaths or {}
+                table.insert(srcpaths, srcpath)
+            end
+        end
+    end
+    return srcpaths
+end
 
 -- match the copyfiles for instance
 -- e.g.
@@ -40,15 +173,21 @@ function match_copyfiles(instance, filetype, outputdir, opt)
         return
     end
 
-    -- get the extra information
-    local extrainfo = table.wrap(instance:extraconf(filetype))
+    -- In candidate mode only the original source keys matter, not destinations.
+    local index
+    if opt.candidates then
+        index = opt._candidate_index or _index_candidates(opt.candidates)
+        opt._candidate_index = index
+    end
+    local extrainfo = not index and table.wrap(instance:extraconf(filetype))
 
     -- get the source paths and destinate paths
     local srcfiles = {}
-    local dstfiles = {}
-    local fileinfos = {}
+    local dstfiles = not index and {}
+    local fileinfos = not index and {}
     local srcfiles_removed = {}
     local removed_count = 0
+    local removals
     for _, copyfile in ipairs(table.wrap(copyfiles)) do
         local copyfile = copyfile
 
@@ -75,12 +214,15 @@ function match_copyfiles(instance, filetype, outputdir, opt)
         end
 
         -- get the root directory
-        local rootdir, count = copyfile:gsub("|.*$", ""):gsub("%(.*%)$", "")
-        if count == 0 then
-            rootdir = nil
-        end
-        if rootdir and rootdir:trim() == "" then
-            rootdir = "."
+        local rootdir
+        if not index then
+            local count
+            rootdir, count = copyfile:gsub("|.*$", ""):gsub("%(.*%)$", "")
+            if count == 0 then
+                rootdir = nil
+            elseif rootdir:trim() == "" then
+                rootdir = "."
+            end
         end
 
         -- remove '(' and ')'
@@ -88,11 +230,21 @@ function match_copyfiles(instance, filetype, outputdir, opt)
         if srcpaths then
 
             -- get the source paths
-            srcpaths = os.match(srcpaths)
+            if index then
+                if removed then
+                    removals = removals or {}
+                    table.insert(removals, srcpaths)
+                end
+                srcpaths = _match_candidates(srcpaths, index)
+            else
+                srcpaths = os.match(srcpaths)
+            end
             if srcpaths and #srcpaths > 0 then
                 if removed then
                     removed_count = removed_count + #srcpaths
                     table.join2(srcfiles_removed, srcpaths)
+                elseif index then
+                    table.join2(srcfiles, srcpaths)
                 else
 
                     -- add the source copied files
@@ -147,6 +299,17 @@ function match_copyfiles(instance, filetype, outputdir, opt)
         end
     end
 
+    -- A removal is a substring match, so an existing file outside the
+    -- candidate set can remove an added path too. Only expand these explicit
+    -- removals when this group actually requests a candidate.
+    if removals and #srcfiles > 0 then
+        for _, pattern in ipairs(removals) do
+            local paths = os.match(pattern)
+            removed_count = removed_count + #paths
+            table.join2(srcfiles_removed, paths)
+        end
+    end
+
     -- remove all srcfiles which need be removed
     if removed_count > 0 then
         table.remove_if(srcfiles, function (i, srcfile)
@@ -157,13 +320,28 @@ function match_copyfiles(instance, filetype, outputdir, opt)
                 end
                 pattern = path.pattern(pattern)
                 if srcfile:match(pattern) then
-                    if i <= #dstfiles then
+                    if dstfiles and i <= #dstfiles then
                         table.remove(dstfiles, i)
                     end
                     return true
                 end
             end
         end)
+    end
+    if index then
+        local selected = opt.selected
+        for _, srcfile in ipairs(srcfiles) do
+            selected = selected or {}
+            local original = _candidate(index, srcfile)
+            if type(original) == "table" then
+                for _, file in ipairs(original) do
+                    selected[file] = true
+                end
+            else
+                selected[original] = true
+            end
+        end
+        return selected
     end
     return srcfiles, dstfiles, fileinfos
 end

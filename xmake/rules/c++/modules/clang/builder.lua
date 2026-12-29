@@ -310,7 +310,7 @@ function make_module_job(target, module, opt)
     local dryrun = option.get("dry-run")
     local enable_hash_comparison = target:policy("build.c++.modules.non_cascading_changes")
 
-    local build, because_of_dependencies = should_build(target, module)
+    local build, because_of_dependencies, dependinfo = should_build(target, module)
     local bmi = opt and opt.bmi
     local objectfile = opt and opt.objectfile
 
@@ -353,6 +353,9 @@ function make_module_job(target, module, opt)
 
         if enable_hash_comparison and bmi then
             _update_bmihash(target, module)
+        end
+        if dependinfo then
+            save_module_dependencies(target, module, dependinfo)
         end
     end
 end

@@ -254,6 +254,12 @@ function contains_modules(target)
     return target_with_modules
 end
 
+-- A module-only target produces files only when a dependent reuses it.
+function is_active(target)
+    return target:data("cxx.has_modules") and not target:is_phony()
+       and (not target:is_moduleonly() or target:data("cxx.modules.reused"))
+end
+
 -- mark that a module scan artifacts and bmifile are reused from an other target
 function set_reused(target, from, sourcefile)
     memcache():set2(target:fullname() .. "/modules/" .. sourcefile, "reuse", from)
@@ -286,6 +292,15 @@ function is_from_package(target, sourcefile)
     return fileconfig and fileconfig.from_package or false
 end
 
+-- Forced rebuilds leave installed packages and standard modules alone.
+function is_rebuilt(target, sourcefile)
+    if target:is_rebuilt() and not is_from_package(target, sourcefile) then
+        local name = path.basename(sourcefile)
+        return name ~= "std" and name ~= "std.compat"
+    end
+    return false
+end
+
 -- query if we should only build bmi
 function is_bmionly(target, sourcefile)
     local fileconfig = target:fileconfig(sourcefile)
@@ -305,10 +320,11 @@ function can_be_culled(target, sourcefile)
             can_cull = can_cull and fileconfig.cull
         end
     end
-    if can_cull then
-        can_cull = is_stdmodule or (fileconfig and fileconfig.external)
-    end
-    return can_cull and not public
+    -- Keep the original object/link admission rule separate from optional
+    -- target-local BMI copies. Only the latter can be dropped on demand.
+    can_cull = can_cull and not public
+    return can_cull and (is_stdmodule or (fileconfig and fileconfig.external)),
+           can_cull and fileconfig and fileconfig.from_dep and fileconfig.bmionly
 end
 
 -- load module infos

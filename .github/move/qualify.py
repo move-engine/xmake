@@ -77,13 +77,23 @@ with tempfile.TemporaryDirectory() as temp:
         os.environ.pop(variable, None)
     test(executable, "modules/parse_deps", ["running test_dollar_in_path", "running test_phony_rules",
                                           "finished 2 test method(s)"])
-    for suite in ("gcc_header_dependencies", "gcc_module_retry"):
-        test(executable, suite, ["fallback scanner: false", "fallback scanner: true", "finished 1 test method(s)"])
+    gcc_config = "compiler: gcc, version: 16.2.0, runtimes: default, stdmodule: false, fallback scanner: "
+    for suite in ("gcc_header_dependencies", "gcc_module_retry", "inherited_bmi_bindings",
+                  "inherited_bmi_demand", "inherited_bmi_install"):
+        markers = [gcc_config + "true", gcc_config + "false", "finished 1 test method(s)"]
+        if suite == "inherited_bmi_demand":
+            markers.extend(["GCC scanner after definition change: gcc-native-deps",
+                            "GCC scanner after definition change: gcc-fallback-deps"])
+            if windows:
+                markers.append("toolchain: msvc, compiler: cl,")
+        test(executable, suite, markers)
+    test(executable, "inherited_bmi_owners", [gcc_config + "false", "stdmodule: true, fallback scanner: false",
+                                             "running test_activation", "running test_std_compat", "finished 2 test method(s)"])
     output = root / "qualified" / platform
     output.mkdir(parents=True)
     asset = output / exe_name
     shutil.copyfile(executable, asset)
     record = dict(source=os.environ["GITHUB_SHA"], size=asset.stat().st_size,
-                  sha256=hashlib.sha256(asset.read_bytes()).hexdigest(), parser=2, native=2, fallback=2)
+                  sha256=hashlib.sha256(asset.read_bytes()).hexdigest(), parser=2, native=7, fallback=5)
     (output / "qualification.json").write_text(json.dumps(record, sort_keys=True))
     print(record)
