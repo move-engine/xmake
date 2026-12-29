@@ -742,14 +742,9 @@ end
 
 function build_bmis(target, jobgraph, _, opt)
     opt = opt or {}
-    if target:data("cxx.has_modules") then
-        if target:is_moduleonly() and not target:data("cxx.modules.reused") or target:is_phony() then
-            return
-        end
+    if support.is_active(target) then
         profiler.enter(target:fullname(), "c++ modules", "builder", "bmis")
-        local modules = scanner.get_modules(target)
-        -- avoid building non referenced modules
-        local built_modules, built_headerunits, _ = scanner.sort_modules_by_dependencies(target, modules, {jobgraph = target:policy("build.jobgraph")})
+        local built_modules, built_headerunits = scanner.get_build_modules(target)
         local headerunits, stlheaderunits = scanner.sort_headerunits(target, built_headerunits)
         if jobgraph.add_orders then -- jobgraph
             if support.has_precompile_reduced_bmi_support(target) then
@@ -799,18 +794,13 @@ end
 
 function build_objectfiles(target, jobgraph, _, opt)
 
-    if target:data("cxx.has_modules") then
-        if target:is_moduleonly() and not target:data("cxx.modules.reused") or target:is_phony() then
-            return
-        end
+    if support.is_active(target) then
         if jobgraph.add_orders and support.has_precompile_reduced_bmi_support(target) then
             -- object jobs have already been scheduled by build_bmis()
             return
         end
         profiler.enter(target:fullname(), "c++ modules", "builder", "objectfiles")
-        local modules = scanner.get_modules(target)
-        -- avoid building non referenced modules
-        local built_modules, _, _ = scanner.sort_modules_by_dependencies(target, modules, {jobgraph = target:policy("build.jobgraph")})
+        local built_modules = scanner.get_build_modules(target)
         local append_requires_flags = _builder(target).append_requires_flags
         if append_requires_flags then
             append_requires_flags(target, built_modules)

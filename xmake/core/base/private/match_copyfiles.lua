@@ -24,6 +24,74 @@ local utils = require("base/utils")
 local path  = require("base/path")
 local os    = require("base/os")
 
+local function _candidate_key(index, file)
+    local absolute = path.absolute(file, index.curdir)
+    return index.fscase and absolute or absolute:lower()
+end
+
+local function _index_candidates(candidates)
+    local index = {curdir = os.curdir(), fscase = os.fscase(), files = {}}
+    for _, file in ipairs(candidates) do
+        local key = _candidate_key(index, file)
+        local original = index.files[key]
+        index.files[key] = original and table.join(original, file) or file
+    end
+    return index
+end
+
+-- os.find skips an excluded directory only when the source pattern also matches it.
+local function _excluded(relative, prefix, pattern, excludes)
+    while true do
+        for _, exclude in ipairs(excludes) do
+            if relative:match(exclude) == relative then
+                return true
+            end
+        end
+        repeat
+            relative = path.directory(relative)
+            if relative == "." then
+                return false
+            end
+            local dir = prefix .. relative
+        until dir:match(pattern) == dir
+    end
+end
+
+local function _match_candidates(input, index)
+    local pattern, excludes = os._match_pattern(input)
+
+    -- A literal file wins over wildcard expansion and ignores exclusions.
+    if index.files[_candidate_key(index, pattern)] then
+        return {pattern}
+    end
+    if not pattern:find("[*?]") or os.isfile(pattern) or os.isdir(pattern) then
+        return
+    end
+
+    local rootdir, startpos
+    pattern, rootdir, startpos = os._match_root(pattern)
+    pattern = path.pattern(pattern)
+    local root = _candidate_key(index, rootdir)
+    if not path.islastsep(root) then
+        root = root .. path.sep()
+    end
+    local prefix = rootdir == "." and "" or (path.islastsep(rootdir) and rootdir or rootdir .. path.sep())
+    local srcpaths
+    for file in pairs(index.files) do
+        if file:startswith(root) then
+            local relative = file:sub(#root + 1)
+            local srcpath = prefix .. relative
+            -- Without a star, os.match only visits files directly under the root.
+            if (startpos or not relative:find(path.sep(), 1, true)) and srcpath:match(pattern) == srcpath and
+               (not excludes or not _excluded(relative, prefix, pattern, excludes)) then
+                srcpaths = srcpaths or {}
+                table.insert(srcpaths, srcpath)
+            end
+        end
+    end
+    return srcpaths
+end
+
 -- match the copyfiles for instance
 -- e.g.
 --
@@ -40,13 +108,18 @@ function match_copyfiles(instance, filetype, outputdir, opt)
         return
     end
 
-    -- get the extra information
-    local extrainfo = table.wrap(instance:extraconf(filetype))
+    -- In candidate mode only the original source keys matter, not destinations.
+    local index
+    if opt.candidates then
+        index = opt._candidate_index or _index_candidates(opt.candidates)
+        opt._candidate_index = index
+    end
+    local extrainfo = not index and table.wrap(instance:extraconf(filetype))
 
     -- get the source paths and destinate paths
     local srcfiles = {}
-    local dstfiles = {}
-    local fileinfos = {}
+    local dstfiles = not index and {}
+    local fileinfos = not index and {}
     local srcfiles_removed = {}
     local removed_count = 0
     for _, copyfile in ipairs(table.wrap(copyfiles)) do
@@ -75,12 +148,15 @@ function match_copyfiles(instance, filetype, outputdir, opt)
         end
 
         -- get the root directory
-        local rootdir, count = copyfile:gsub("|.*$", ""):gsub("%(.*%)$", "")
-        if count == 0 then
-            rootdir = nil
-        end
-        if rootdir and rootdir:trim() == "" then
-            rootdir = "."
+        local rootdir
+        if not index then
+            local count
+            rootdir, count = copyfile:gsub("|.*$", ""):gsub("%(.*%)$", "")
+            if count == 0 then
+                rootdir = nil
+            elseif rootdir:trim() == "" then
+                rootdir = "."
+            end
         end
 
         -- remove '(' and ')'
@@ -88,11 +164,17 @@ function match_copyfiles(instance, filetype, outputdir, opt)
         if srcpaths then
 
             -- get the source paths
-            srcpaths = os.match(srcpaths)
+            if index then
+                srcpaths = _match_candidates(srcpaths, index)
+            else
+                srcpaths = os.match(srcpaths)
+            end
             if srcpaths and #srcpaths > 0 then
                 if removed then
                     removed_count = removed_count + #srcpaths
                     table.join2(srcfiles_removed, srcpaths)
+                elseif index then
+                    table.join2(srcfiles, srcpaths)
                 else
 
                     -- add the source copied files
@@ -157,13 +239,28 @@ function match_copyfiles(instance, filetype, outputdir, opt)
                 end
                 pattern = path.pattern(pattern)
                 if srcfile:match(pattern) then
-                    if i <= #dstfiles then
+                    if dstfiles and i <= #dstfiles then
                         table.remove(dstfiles, i)
                     end
                     return true
                 end
             end
         end)
+    end
+    if index then
+        local selected = opt.selected
+        for _, srcfile in ipairs(srcfiles) do
+            selected = selected or {}
+            local original = index.files[_candidate_key(index, srcfile)]
+            if type(original) == "table" then
+                for _, file in ipairs(original) do
+                    selected[file] = true
+                end
+            else
+                selected[original] = true
+            end
+        end
+        return selected
     end
     return srcfiles, dstfiles, fileinfos
 end

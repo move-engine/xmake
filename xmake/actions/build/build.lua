@@ -20,6 +20,7 @@
 
 -- imports
 import("core.base.option")
+import("core.cache.memcache")
 import("core.project.config")
 import("core.project.project")
 import("private.service.distcc_build.client", {alias = "distcc_build_client"})
@@ -31,7 +32,15 @@ function _prepare(targets_root, opt)
     opt = opt or {}
     opt.job_kind = "prepare"
     opt.progress_factor = 0.05
+    memcache.set("cxxmodules", "targets", nil)
     target_buildutils.run_targetjobs(targets_root, opt)
+
+    -- All consumers must be scanned before registering any provider jobs.
+    local targets = memcache.get("cxxmodules", "targets")
+    if targets and not os.getenv("XMAKE_IN_PROJECT_GENERATOR") then
+        local scanner = import("rules.c++.modules.scanner", {rootdir = os.programdir(), anonymous = true})
+        scanner.select_modules(targets_root, targets)
+    end
 end
 
 -- run build jobs

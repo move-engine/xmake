@@ -1,0 +1,5 @@
+module primary;
+
+extern "C" int app_value() {
+    return primary_value;
+}

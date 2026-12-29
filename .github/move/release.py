@@ -39,7 +39,7 @@ def qualification(directory):
         folder = directory / f"qualified-{platform}"
         record = json.loads((folder / "qualification.json").read_text())
         actual = measurements((folder / filename).read_bytes())
-        if record != dict(actual, source=sha, parser=2, native=2, fallback=2):
+        if record != dict(actual, source=sha, parser=2, native=4, fallback=4):
             raise ValueError(f"Qualification record mismatch for {platform}")
         records[asset_name(platform)] = actual
     return records
@@ -60,7 +60,8 @@ def verify(release, records):
 def notes(run_id, records):
     lines = [f"Qualified source `{sha}`.",
              f"[Qualification run {run_id}](https://github.com/{repo}/actions/runs/{run_id})",
-             "Each platform passed two parser tests. Both GCC scanners passed the header dependency and module retry tests.",
+             "Each platform passed two parser tests. Both GCC scanners passed the header dependency, module retry, "
+             "inherited BMI demand and provider binding tests. MSVC also passed the inherited BMI demand test on Windows.",
              "", "| Asset | Bytes | SHA-256 |", "| --- | ---: | --- |"]
     for name, record in records.items():
         lines.append(f"| {name} | {record['size']} | `{record['sha256']}` |")

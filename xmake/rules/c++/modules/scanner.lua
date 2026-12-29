@@ -383,7 +383,6 @@ function _patch_sourcebatch(target, sourcebatch)
 
         local reuse = target:policy("build.c++.modules.reuse") or
                       target:policy("build.c++.modules.tryreuse")
-        local reused = {}
         for sourcefile, fileconfig in pairs(from_depmodules) do
             if reuse and fileconfig.from_dep then
                 local nocheck = target:policy("build.c++.modules.reuse.nocheck")
@@ -399,7 +398,6 @@ function _patch_sourcebatch(target, sourcebatch)
                     else
                         support.set_reused(target, dep, sourcefile)
                     end
-                    table.insert(reused, sourcefile)
                     if dep:is_moduleonly() then
                         dep:data_set("cxx.modules.reused", true)
                     end
@@ -411,26 +409,87 @@ function _patch_sourcebatch(target, sourcebatch)
         sourcebatch.sourcekind = "cxx"
         sourcebatch.objectfiles = {}
         sourcebatch.dependfiles = {}
-        for _, sourcefile in ipairs(sourcebatch.sourcefiles) do
-            local reused, from = support.is_reused(target, sourcefile)
-            local _target = reused and from or target
-            local objectfile = _target:objectfile(sourcefile)
-            local dependfile = _target:dependfile(sourcefile or objectfile)
-            table.insert(sourcebatch.dependfiles, dependfile)
-        end
-
         table.sort(sourcebatch.sourcefiles)
-        memcache:set2(target:fullname(), "cached_sourcebatch", table.clone(sourcebatch))
 
-        local keys = #sourcebatch.sourcefiles > 0 and table.concat(sourcebatch.sourcefiles) or "_"
-        local sum = hash.strhash64(keys)
-        local cached_sum = localcache:get2(support.cachekey(target), "sourcebatch_sum")
-        if not cached_sum or cached_sum ~= sum then
-            localcache:set2(support.cachekey(target), "sourcebatch_sum", sum)
+        -- A source can switch owners or roles without changing its path or
+        -- compiler scan. Invalidate the derived mapper, not the scan itself.
+        local keys = {target:kind(), tostring(target:policy("build.c++.modules.culling")), tostring(target:policy("build.c++.modules.std"))}
+        local owners = {}
+        for _, sourcefile in ipairs(sourcebatch.sourcefiles) do
+            local _, from = support.is_reused(target, sourcefile)
+            table.insert(sourcebatch.dependfiles, (from or target):dependfile(sourcefile))
+            table.insert(keys, sourcefile)
+            if from then
+                owners[from] = owners[from] or support.cachekey(from)
+                table.insert(keys, owners[from])
+            end
+            local fileconfig = target:fileconfig(sourcefile)
+            if fileconfig then
+                table.insert(keys, string.format("%s:%s:%s:%s:%s:%s", fileconfig.from_dep, fileconfig.from_package,
+                                                 fileconfig.bmionly, fileconfig.public, fileconfig.external, fileconfig.cull))
+            end
+        end
+        memcache:set2(target:fullname(), "cached_sourcebatch", table.clone(sourcebatch))
+        local sum = hash.strhash64(table.concat(keys, "\n"))
+        if localcache:get2(support.cachekey(target), "sourcebatch_sum") ~= sum then
+            memcache:set2(target:fullname(), "sourcebatch_sum", sum)
             memcache:set2(target:fullname(), "modules.changed", true)
         end
-    else
-        sourcebatch = cached_sourcebatch
+    end
+end
+
+function _parse_sourcefile(target, modules, sourcefile)
+    local moduleinfo = assert(support.load_moduleinfo(target, sourcefile))
+    local module, headerunitsinfo = _parse_moduleinfo(target, moduleinfo)
+    modules[module.sourcefile] = module
+    for _, headerunitinfo in ipairs(headerunitsinfo) do
+        local headerunit = _parse_moduleinfo(target, headerunitinfo)
+        local key = headerunit.sourcefile .. headerunit.key
+        if not modules[key] then
+            modules[key] = table.clone(headerunit)
+            modules[key].name = headerunit.sourcefile
+        end
+        modules[headerunit.name .. headerunit.key] = headerunit
+        headerunit.alias = true
+    end
+end
+
+-- A provider may have been rebuilt on its own, before this invocation.
+-- Compare the saved bindings only after the owners have updated their maps.
+function _reused_modules_changed(target, sourcefiles)
+    local cached = mapper.get_mapper_for(target)
+    for _, sourcefile in ipairs(sourcefiles) do
+        local _, from = support.is_reused(target, sourcefile)
+        if from then
+            local current = mapper.get(from, sourcefile)
+            local previous = cached[sourcefile]
+            if not previous or not current or previous.name ~= current.name then
+                return true
+            end
+            if current.name then
+                previous = cached[current.name]
+                if not previous or previous.bmifile ~= current.bmifile then
+                    return true
+                end
+            end
+            for name, dep in pairs(current.deps) do
+                local old = previous.deps and previous.deps[name]
+                if not old or old.method ~= dep.method or old.key ~= dep.key then
+                    return true
+                end
+                if dep.headerunit then
+                    local key = name .. dep.key
+                    if not cached[key] or cached[key].bmifile ~= mapper.get(from, key).bmifile then
+                        return true
+                    end
+                end
+            end
+            for name in pairs(previous.deps) do
+                if not current.deps or not current.deps[name] then
+                    return true
+                end
+            end
+        end
     end
 end
 
@@ -440,6 +499,14 @@ function _do_computedag(target, modules, sourcebatch)
     local localcache = support.localcache()
     local memcache = support.memcache()
     local changed = memcache:get2(target:fullname(), "modules.changed")
+    if not changed and _reused_modules_changed(target, sourcebatch.sourcefiles) then
+        changed = true
+        memcache:set2(target:fullname(), "modules.changed", true)
+        modules = {}
+        for _, sourcefile in ipairs(sourcebatch.sourcefiles) do
+            _parse_sourcefile(target, modules, sourcefile)
+        end
+    end
 
     if changed then
         localcache:set2(support.cachekey(target), "c++.modules", modules)
@@ -498,13 +565,17 @@ function _do_computedag(target, modules, sourcebatch)
         end
     end
 
-    -- sort modules
-    sort_modules_by_dependencies(target, modules)
+    local targets = memcache:get("targets")
+    local state = targets[target:fullname()]
+    state.artifacts = _sort_modules_by_dependencies(target, modules)
+    state.mapper = mapper.get_mapper_for(target)
+    local sum = memcache:get2(target:fullname(), "sourcebatch_sum")
+    if sum then
+        localcache:set2(support.cachekey(target), "sourcebatch_sum", sum)
+    end
+    state.finished_parsing = true
 
     -- save cache if all other target finished
-    local targets = memcache:get("targets")
-    targets[target:fullname()].finished_parsing = true
-
     local save_cache = true
     for _, _target in pairs(targets) do
         if not _target.finished_parsing then
@@ -565,22 +636,9 @@ function _schedule_module_dependencies_scan(target, jobgraph, sourcebatch)
                         local changed = memcache:get2(target:fullname(), "modules.changed")
                         if changed then
                             modules = modules or {}
-                            local moduleinfo = assert(support.load_moduleinfo(target, sourcefile))
-                            local module, headerunitsinfo = _parse_moduleinfo(target, moduleinfo)
-                            modules[module.sourcefile] = module
-                            for _, headerunitinfo in ipairs(headerunitsinfo) do
-                                local headerunit = _parse_moduleinfo(target, headerunitinfo)
-                                local key = headerunit.sourcefile .. headerunit.key
-                                if not modules[key] then
-                                    modules[key] = table.clone(headerunit)
-                                    modules[key].name = headerunit.sourcefile
-                                end
-                                local name = headerunit.name .. headerunit.key
-                                modules[name] = headerunit
-                                modules[name].alias = true
-                            end
+                            _parse_sourcefile(target, modules, sourcefile)
                         end
-                                        end)
+                    end)
                     local reused, from = support.is_reused(target, sourcefile)
                     if reused then
                         local scanfilejob = get_scanfilejob_for(from, sourcefile)
@@ -762,17 +820,19 @@ function fallback_generate_dependencies(target, jsonfile, sourcefile, preprocess
 end
 
 -- topological sort
-function sort_modules_by_dependencies(target, modules)
+function _sort_modules_by_dependencies(target, modules)
 
     profiler.enter(target:fullname(), "c++ modules", "scanner", "compute module dependency dag")
     local memcache = support.memcache()
     local localcache = support.localcache()
     local changed = memcache:get2(target:fullname(), "modules.changed")
     local built_artifacts = localcache:get2(support.cachekey(target), "c++.modules.built_artifacts")
-    if changed or not built_artifacts then
+    if changed or not built_artifacts or not built_artifacts.optional then
         local built_modules = {}
         local built_headerunits = {}
         local objectfiles = {}
+        local reused_objects = {}
+        local optional = {}
 
         -- feed the dag
         local nodes = {}
@@ -816,10 +876,13 @@ function sort_modules_by_dependencies(target, modules)
             local sort = (is_named and (module.sourcealias or not module.alias)) or not is_named
             if sort then
                 local insert = false
+                local inherited_bmi
                 local reused, from = support.is_reused(target, sourcefile)
 
                 if is_named and not module.headerunit then -- named modules
-                    insert = not support.can_be_culled(target, sourcefile)
+                    local cullable
+                    cullable, inherited_bmi = support.can_be_culled(target, sourcefile)
+                    insert = not cullable
 
                     -- if module is cullable (culling policy enabled and not a public module), try to cull
                     if not insert then
@@ -837,27 +900,27 @@ function sort_modules_by_dependencies(target, modules)
                     insert = true
                 end
 
-                if insert then
-                    if reused then
-                        if not support.is_bmionly(target, sourcefile) or module.name == "std" or module.name == "std.compat" then
-                            local objectfile = from:objectfile(sourcefile)
-                            table.insert(objectfiles, tostring(objectfile))
-                        end
-                    elseif module.headerunit then
-                        table.insert(built_headerunits, sourcefile)
-                    else
-                        table.insert(built_modules, sourcefile)
-                        -- insert objectfile if module named and is not imported from a static / shared library or if from a C++ file with a c++ module extension
-                        -- if not so objectfile will be handled by c++.build rule
-                        if not support.is_bmionly(target, sourcefile) and (support.has_module_extension(sourcefile) or is_named) then
-                            local objectfile = target:objectfile(sourcefile)
-                            table.insert(objectfiles, tostring(objectfile))
-                        end
-                   end
-                elseif support.is_from_dep(target, sourcefile) or support.is_from_package(target, sourcefile) or support.is_public(target, sourcefile) or module.headerunit or name == "std" or name == "std.compat" then
+                -- Keep every producer in dependency order. A downstream target
+                -- can need its output without adding it to this target's link.
+                if reused then
+                    if insert and (not support.is_bmionly(target, sourcefile) or name == "std" or name == "std.compat") then
+                        table.insert(objectfiles, tostring(from:objectfile(sourcefile)))
+                        table.insert(reused_objects, sourcefile)
+                    end
+                elseif module.headerunit then
+                    table.insert(built_headerunits, sourcefile)
                 else
-                    local p = support.is_public(target, sourcefile)
-                    local e = support.is_from_dep(target, sourcefile)
+                    table.insert(built_modules, sourcefile)
+                    if not insert or inherited_bmi then
+                        -- Generators retain the previous local admission decision.
+                        optional[sourcefile] = insert
+                    end
+                    if insert and not support.is_bmionly(target, sourcefile) and (support.has_module_extension(sourcefile) or is_named) then
+                        table.insert(objectfiles, tostring(target:objectfile(sourcefile)))
+                    end
+                end
+                if not insert and not support.is_from_dep(target, sourcefile) and not support.is_from_package(target, sourcefile)
+                   and not support.is_public(target, sourcefile) and name ~= "std" and name ~= "std.compat" then
                     sourcefiles_sorted_set:remove(sourcefile)
                     culleds = culleds or {}
                     culleds[target:fullname()] = culleds[target:fullname()] or {}
@@ -881,13 +944,129 @@ function sort_modules_by_dependencies(target, modules)
         end
         built_headerunits = table.unique(built_headerunits)
 
-        built_artifacts = {modules = built_modules, headerunits = built_headerunits, objectfiles = objectfiles}
+        built_artifacts = {modules = built_modules, headerunits = built_headerunits, objectfiles = objectfiles,
+                           optional = optional, reused_objects = reused_objects}
         localcache:set2(support.cachekey(target), "c++.modules.built_artifacts", built_artifacts)
         memcache:set2(target:fullname(), "modules.changed", false)
     end
     assert(built_artifacts, "shouldn't assert here, please open an issue")
     profiler.leave(target:fullname(), "c++ modules", "scanner", "compute module dependency dag")
-    return built_artifacts.modules, built_artifacts.headerunits, built_artifacts.objectfiles
+    return built_artifacts
+end
+
+-- Filter only after every consumer has contributed its imports. Never
+-- overwrite the cached inventory with a particular invocation's selection.
+function _filter_modules(artifacts, required)
+    required = required or artifacts.optional
+    local selected
+    for i, sourcefile in ipairs(artifacts.modules) do
+        if artifacts.optional[sourcefile] ~= nil and not required[sourcefile] then
+            selected = selected or table.slice(artifacts.modules, 1, i - 1)
+        elseif selected then
+            table.insert(selected, sourcefile)
+        end
+    end
+    return selected or artifacts.modules
+end
+
+-- Installation can request an output in another target, even on a clean
+-- build. Consider only declarations in the requested build, not the project.
+function _installed_bmis(targets_root, candidates)
+    if #candidates > 0 then
+        local targets = {}
+        for _, target in ipairs(targets_root) do
+            table.insert(targets, target)
+            table.join2(targets, target:orderdeps())
+        end
+        local install = import("install", {anonymous = true})
+        return install.required_bmis(targets, candidates)
+    end
+end
+
+-- Run once at the prepare/build boundary, before either builder creates jobs.
+function select_modules(targets_root, targets)
+    local pending = {}
+    local candidates = {}
+    local function require_module(state, module)
+        local key = module.headerunit and module.sourcefile .. module.key or module.sourcefile
+        if not state.required[key] then
+            state.required[key] = true
+            if module.deps then
+                table.insert(pending, {state, module})
+            end
+        end
+    end
+
+    for _, state in pairs(targets) do
+        local target = state.target
+        if support.is_active(target) then
+            local artifacts = state.artifacts
+            for _, sourcefile in ipairs(artifacts.modules) do
+                local module = state.mapper[sourcefile]
+                if artifacts.optional[sourcefile] ~= nil then
+                    table.insert(candidates, module.bmifile)
+                elseif module.name or not support.is_bmionly(target, sourcefile) then
+                    require_module(state, module)
+                end
+            end
+            for _, sourcefile in ipairs(artifacts.reused_objects) do
+                local _, from = support.is_reused(target, sourcefile)
+                local owner = targets[from:fullname()]
+                require_module(owner, owner.mapper[sourcefile])
+            end
+        end
+    end
+
+    local installed = _installed_bmis(targets_root, candidates)
+    if installed then
+        for _, state in pairs(targets) do
+            if support.is_active(state.target) then
+                for sourcefile in pairs(state.artifacts.optional) do
+                    local module = state.mapper[sourcefile]
+                    if installed[module.bmifile] then
+                        require_module(state, module)
+                    end
+                end
+            end
+        end
+    end
+
+    while #pending > 0 do
+        local item = table.remove(pending)
+        local state, module = item[1], item[2]
+        for name, dep in pairs(module.deps) do
+            local key = dep.headerunit and name .. dep.key or name
+            local provider = assert(state.mapper[key], "missing module %s for %s", name, module.sourcefile)
+            local sourcefile = provider.headerunit and provider.sourcefile .. provider.key or provider.sourcefile
+            local _, from = support.is_reused(state.target, sourcefile)
+            if from then
+                local owner = targets[from:fullname()]
+                require_module(owner, owner.mapper[sourcefile])
+                -- Clang and MSVC also emit transitive references resolved
+                -- through the consumer's map. GCC follows the producer's BMI.
+                if not state.target:has_tool("cxx", "gcc", "gxx") then
+                    require_module(state, provider)
+                end
+            else
+                require_module(state, provider)
+            end
+        end
+    end
+    for _, state in pairs(targets) do
+        state.selected = _filter_modules(state.artifacts, state.required)
+    end
+end
+
+function get_build_modules(target)
+    if not os.getenv("XMAKE_IN_PROJECT_GENERATOR") then
+        local state = support.memcache():get2("targets", target:fullname())
+        if state and state.selected then
+            return state.selected, state.artifacts.headerunits
+        end
+    end
+    -- Generators can reuse a previous scan without running prepare jobs.
+    local artifacts = _sort_modules_by_dependencies(target, get_modules(target))
+    return _filter_modules(artifacts), artifacts.headerunits
 end
 
 function get_modules(target)
@@ -922,9 +1101,8 @@ function after_scan(target)
         local need_objectfiles = not os.getenv("XMAKE_IN_PROJECT_GENERATOR") or compile_commands
         if need_objectfiles then
             local modules = get_modules(target)
-            local _, _, objectfiles = sort_modules_by_dependencies(target, modules)
             assert(sourcebatch_builder)
-            sourcebatch_builder.objectfiles = objectfiles
+            sourcebatch_builder.objectfiles = _sort_modules_by_dependencies(target, modules).objectfiles
         end
     end
 end
@@ -935,8 +1113,7 @@ function main(target, jobgraph, sourcebatch)
     if target:data("cxx.has_modules") and (not os.getenv("XMAKE_IN_PROJECT_GENERATOR") or compile_commands) then
         local memcache = support.memcache()
         local targets = memcache:get("targets") or {}
-        targets[target:fullname()] = {}
-        targets[target:fullname()].finished_parsing = false
+        targets[target:fullname()] = {target = target, required = {}}
         memcache:set("targets", targets)
 
         _patch_sourcebatch(target, sourcebatch)

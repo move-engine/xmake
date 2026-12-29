@@ -77,13 +77,18 @@ with tempfile.TemporaryDirectory() as temp:
         os.environ.pop(variable, None)
     test(executable, "modules/parse_deps", ["running test_dollar_in_path", "running test_phony_rules",
                                           "finished 2 test method(s)"])
-    for suite in ("gcc_header_dependencies", "gcc_module_retry"):
-        test(executable, suite, ["fallback scanner: false", "fallback scanner: true", "finished 1 test method(s)"])
+    for suite in ("gcc_header_dependencies", "gcc_module_retry", "inherited_bmi_bindings", "inherited_bmi_demand"):
+        markers = ["fallback scanner: true", "finished 1 test method(s)"]
+        if windows and suite == "inherited_bmi_demand":
+            markers += ["toolchain: msvc, compiler: cl,", "compiler: gcc, version: 16.2.0, runtimes: default, stdmodule: false, fallback scanner: false"]
+        else:
+            markers.append("fallback scanner: false")
+        test(executable, suite, markers)
     output = root / "qualified" / platform
     output.mkdir(parents=True)
     asset = output / exe_name
     shutil.copyfile(executable, asset)
     record = dict(source=os.environ["GITHUB_SHA"], size=asset.stat().st_size,
-                  sha256=hashlib.sha256(asset.read_bytes()).hexdigest(), parser=2, native=2, fallback=2)
+                  sha256=hashlib.sha256(asset.read_bytes()).hexdigest(), parser=2, native=4, fallback=4)
     (output / "qualification.json").write_text(json.dumps(record, sort_keys=True))
     print(record)
