@@ -19,6 +19,7 @@
 --
 
 -- load modules
+local string = require("base/string")
 local table = require("base/table")
 local utils = require("base/utils")
 local path  = require("base/path")
@@ -30,46 +31,66 @@ local function _index_candidates(candidates)
         local key = path.absolute(file, index.curdir)
         local original = index.files[key]
         index.files[key] = original and table.join(original, file) or file
-        index.folded[key:lower()] = key
+        if not original then
+            local lower = key:lower()
+            local folded = index.folded[lower]
+            index.folded[lower] = folded and table.join(folded, key) or key
+        end
     end
     return index
 end
 
--- Literal lookups and the walk root use the output filesystem, which need
--- not have the case rules of os.tmpdir(). For a missing file use an existing
--- directory on the same volume; never create an output to test its spelling.
-local function _case_alias(actual, requested)
-    if os.exists(actual) then
-        return os.exists(requested)
-    end
-    local dir = path.directory(actual)
-    while dir ~= actual do
-        requested = path.directory(requested)
-        if os.isdir(dir) then
-            if not os.isdir(requested) then
+-- The output volume can have different case rules from os.tmpdir(). Two
+-- spellings that both exist can also be distinct entries (e.g. Probe/PROBE).
+-- Only inspect siblings for an ambiguous component, once per prepare.
+local function _case_alias(index, actual, requested)
+    index.aliases = index.aliases or {}
+    local missing = false
+    while actual ~= requested or missing do
+        local parent = path.directory(actual)
+        if parent == actual then
+            return not os.fscase()
+        end
+        local name = path.filename(actual)
+        local other = path.filename(requested)
+        if missing and name == other then
+            -- For an output not yet built, probe an existing directory name.
+            other = name == name:lower() and name:upper() or name:lower()
+        end
+        if name ~= other then
+            local alias = index.aliases[actual]
+            if alias == nil and os.exists(actual) then
+                alias = os.exists(path.join(parent, other))
+                if alias then
+                    local _, count = os.find(parent, string.ipattern(path.pattern(actual)), 0, -1, nil, nil)
+                    alias = count == 1
+                end
+                index.aliases[actual] = alias
+            end
+            if alias == false then
                 return false
             end
-            local name = path.filename(dir)
-            local alternate = name == name:lower() and name:upper() or name:lower()
-            if name ~= alternate then
-                return os.isdir(path.join(path.directory(dir), alternate))
-            end
+            missing = alias == nil
         end
-        actual, dir = dir, path.directory(dir)
+        actual, requested = parent, path.directory(requested)
     end
-    return not os.fscase()
+    return true
 end
 
 local function _candidate(index, file)
     local key = path.absolute(file, index.curdir)
-    local original = index.files[key]
-    if not original then
-        local actual = index.folded[key:lower()]
-        if actual and _case_alias(actual, key) then
-            original = index.files[actual]
-        end
+    if index.files[key] then
+        return index.files[key]
     end
-    return original
+    local folded = index.folded[key:lower()]
+    if folded then
+        for _, actual in ipairs(table.wrap(folded)) do
+            if _case_alias(index, actual, key) then
+                return index.files[actual]
+            end
+        end
+        return nil, true
+    end
 end
 
 -- os.find skips an excluded directory only when the source pattern also matches it.
@@ -94,10 +115,16 @@ local function _match_candidates(input, index)
     local pattern, excludes = os._match_pattern(input)
 
     -- A literal file wins over wildcard expansion and ignores exclusions.
-    if _candidate(index, pattern) then
+    local candidate, case_miss = _candidate(index, pattern)
+    if candidate then
         return {pattern}
     end
-    if not pattern:find("[*?]") or os.isfile(pattern) or os.isdir(pattern) then
+    -- os.match falls through to a zero-depth pattern search for a missed
+    -- literal. Its pattern can fold case even on a case-sensitive volume.
+    if not pattern:find("[*?]") and (not case_miss or os.fscase()) then
+        return
+    end
+    if os.isfile(pattern) or os.isdir(pattern) then
         return
     end
 
@@ -105,15 +132,14 @@ local function _match_candidates(input, index)
     pattern, rootdir, startpos = os._match_root(pattern)
     pattern = path.pattern(pattern)
     local root = path.absolute(rootdir, index.curdir)
-    if not path.islastsep(root) then
-        root = root .. path.sep()
-    end
-    local folded_root = root:lower()
+    local rootprefix = path.islastsep(root) and root or root .. path.sep()
+    local folded_root = rootprefix:lower()
     local prefix = rootdir == "." and "" or (path.islastsep(rootdir) and rootdir or rootdir .. path.sep())
     local srcpaths
     for file in pairs(index.files) do
-        if file:startswith(root) or (file:sub(1, #root):lower() == folded_root and _case_alias(file:sub(1, #root), root)) then
-            local relative = file:sub(#root + 1)
+        if file:startswith(rootprefix) or
+           (file:sub(1, #rootprefix):lower() == folded_root and _case_alias(index, file:sub(1, #root), root)) then
+            local relative = file:sub(#rootprefix + 1)
             local srcpath = prefix .. relative
             -- Without a star, os.match only visits files directly under the root.
             if (startpos or not relative:find(path.sep(), 1, true)) and srcpath:match(pattern) == srcpath and

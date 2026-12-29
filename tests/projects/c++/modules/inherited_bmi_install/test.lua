@@ -62,7 +62,7 @@ function main()
     local probe = path.join("build", "Probe", "x.gcm")
     os.mkdir(path.directory(probe))
     os.rm(probe)
-    for _, pattern in ipairs({"build/Probe/X.gcm", "build/PROBE/x.gcm", "build/PROBE/*.gcm"}) do
+    local function check_case(pattern)
         local function selected()
             local files = match_copyfiles(nil, "installfiles", nil, {candidates = {probe}, copyfiles = {pattern}})
             return files and files[probe] or false
@@ -73,6 +73,14 @@ function main()
         assert(clean == actual and selected() == actual, "case mismatch for %s", pattern)
         os.rm(probe)
     end
+    check_case("build/Probe/X.gcm")
+    check_case("build/PROBE/x.gcm")
+    check_case("build/PROBE/*.gcm")
+    -- Both names can exist without denoting the same directory.
+    os.mkdir("build/PROBE")
+    check_case("build/PROBE/x.gcm")
+    check_case("build/PROBE/*.gcm")
+    check_case("build/Probe/*.gcm")
     -- The ordinary removal pass matches substrings. Both an existing file
     -- and a wildcard that expands to it remove the nested future output.
     local file = path.join("build", "b.cppm")
