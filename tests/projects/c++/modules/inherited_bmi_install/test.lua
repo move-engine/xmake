@@ -48,13 +48,31 @@ function _build()
     local mtime = os.mtime(exact)
     os.sleep(1100) -- file modification times have one-second resolution
     _write_a(2)
-    os.exec("xmake build exact")
+    -- Enabling stage_exact adds its private removal to the set of declarations.
+    -- It must not cancel the separate interface request inherited by exact.
+    local enabled = {envs = {XMAKE_TEST_ENABLE_STAGE_EXACT = "1"}}
+    os.execv("xmake", {"build", "exact"}, enabled)
     assert(_selected("exact") == exact and os.mtime(exact) > mtime, "exact BMI did not rebuild")
-    os.execv("xmake", {"install", "-o", stage, "exact"})
+    os.execv("xmake", {"install", "-o", stage, "exact"}, enabled)
     assert(_check_staged(staged_exact, exact) ~= before, "staged BMI did not change after editing A")
 end
 
 function main()
+    -- Compare clean and warm selection with the actual output filesystem.
+    local probe = path.join("build", "Probe", "x.gcm")
+    os.mkdir(path.directory(probe))
+    os.rm(probe)
+    for _, pattern in ipairs({"build/Probe/X.gcm", "build/PROBE/x.gcm", "build/PROBE/*.gcm"}) do
+        local function selected()
+            local files = match_copyfiles(nil, "installfiles", nil, {candidates = {probe}, copyfiles = {pattern}})
+            return files and files[probe] or false
+        end
+        local clean = selected()
+        io.writefile(probe, "x")
+        local actual = #os.files(pattern) > 0
+        assert(clean == actual and selected() == actual, "case mismatch for %s", pattern)
+        os.rm(probe)
+    end
     -- The ordinary removal pass matches substrings. Both an existing file
     -- and a wildcard that expands to it remove the nested future output.
     local file = path.join("build", "b.cppm")

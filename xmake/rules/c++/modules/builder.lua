@@ -221,10 +221,7 @@ function should_build(target, module)
         local objectfile_exists = module.headerunit or bmionly or os.isfile(module.objectfile)
         dependinfo.lastmtime = (os.isfile(module.bmifile or module.objectfile) and objectfile_exists) and os.mtime(dependfile) or 0
 
-        local fileconfig = target:fileconfig(module.sourcefile)
-        local from_package = fileconfig and fileconfig.from_package
-        local is_std = path.basename(module.sourcefile) == "std" or path.basename(module.sourcefile) == "std.compat"
-        local rebuild = target:is_rebuilt() and not from_package and not is_std
+        local rebuild = support.is_rebuilt(target, module.sourcefile)
         local old_dependinfo = rebuild and {} or (depend.load(dependfile) or {})
         if track_bmis then
             dependinfo.timecache = true

@@ -69,6 +69,8 @@ Keep the project-generator view separate: cached `compile_commands` can bypass `
 
 Extend GCC's existing selected-BMI checks and post-success dependency records to Clang and MSVC jobs that produce only a BMI. The recursive freshness check sees changes in the current build only. In a Clang 23 control, B changed while A was not requested. When the launcher imported A again, a template argument in A still had value 3 instead of 13. Require the updated result and then a no-op build.
 
+A forced rebuild must also invalidate the dependency record of a skipped copy. Leave the BMI itself in place. Clang and MSVC scans can omit headers from the global module fragment. In the Clang control, changing such a header and forcing a build without imports left the old value on reimport. Check both the compiler mode and the new value after restoring the import. When changing definitions, retain the platform, toolchain and scanner policies.
+
 ## Verification and acceptance
 
 | Test | Decisive observation |

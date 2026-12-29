@@ -81,8 +81,11 @@ with tempfile.TemporaryDirectory() as temp:
     for suite in ("gcc_header_dependencies", "gcc_module_retry", "inherited_bmi_bindings",
                   "inherited_bmi_demand", "inherited_bmi_install"):
         markers = [gcc_config + "true", gcc_config + "false", "finished 1 test method(s)"]
-        if windows and suite == "inherited_bmi_demand":
-            markers.append("toolchain: msvc, compiler: cl,")
+        if suite == "inherited_bmi_demand":
+            markers.extend(["GCC scanner after definition change: gcc-native-deps",
+                            "GCC scanner after definition change: gcc-fallback-deps"])
+            if windows:
+                markers.append("toolchain: msvc, compiler: cl,")
         test(executable, suite, markers)
     test(executable, "inherited_bmi_owners", [gcc_config + "false", "stdmodule: true, fallback scanner: false",
                                              "running test_activation", "running test_std_compat", "finished 2 test method(s)"])

@@ -18,7 +18,9 @@ target("stage_exact")
         local modulehash = hash.strhash64(path.join("build", "inputs", "a.cppm"))
         local bmi = path.join("build/.gens/exact/rules/bmi/cache/interfaces", modulehash, "a.gcm")
         target:add("installfiles", path.absolute(bmi), {public = true, prefixdir = "exact"})
-        target:set("enabled", false) -- exact still installs this dependency's public files
+        if os.getenv("XMAKE_TEST_ENABLE_STAGE_EXACT") ~= "1" then
+            target:set("enabled", false) -- exact still installs this dependency's public files
+        end
     end)
 
 target("exact")

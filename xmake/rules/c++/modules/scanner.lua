@@ -591,10 +591,7 @@ end
 
 function _do_scan(target, sourcefile, opt)
     profiler.enter(target:fullname(), "c++ modules", "scanner", "scan dependencies for", sourcefile)
-    local fileconfig = target:fileconfig(sourcefile)
-    local from_package = fileconfig and fileconfig.from_package
-    local is_std = path.basename(sourcefile) == "std" or path.basename(sourcefile) == "std.compat"
-    local rescan = target:is_rebuilt() and not from_package and not is_std
+    local rescan = support.is_rebuilt(target, sourcefile)
     local changed = _scanner(target).scan_dependency_for(target, sourcefile, rescan, opt)
     if changed or not support.localcache():get2(support.cachekey(target), "module_mapper") then
         support.memcache():set2(target:fullname(), "modules.changed", true)
@@ -1054,6 +1051,16 @@ function select_modules(targets_root, targets)
     end
     for _, state in pairs(targets) do
         state.selected = _filter_modules(state.artifacts, state.required)
+        -- A forced rebuild must invalidate even a skipped copy: its scan may
+        -- not track all included headers. Keep the BMI, not its freshness record.
+        local target = state.target
+        if target:is_rebuilt() and support.is_active(target) and not option.get("dry-run") then
+            for sourcefile, admitted in pairs(state.artifacts.optional) do
+                if admitted and not state.required[sourcefile] and support.is_rebuilt(target, sourcefile) then
+                    os.rm(target:dependfile(state.mapper[sourcefile].bmifile))
+                end
+            end
+        end
     end
 end
 

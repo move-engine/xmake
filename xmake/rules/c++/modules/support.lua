@@ -292,6 +292,15 @@ function is_from_package(target, sourcefile)
     return fileconfig and fileconfig.from_package or false
 end
 
+-- Forced rebuilds leave installed packages and standard modules alone.
+function is_rebuilt(target, sourcefile)
+    if target:is_rebuilt() and not is_from_package(target, sourcefile) then
+        local name = path.basename(sourcefile)
+        return name ~= "std" and name ~= "std.compat"
+    end
+    return false
+end
+
 -- query if we should only build bmi
 function is_bmionly(target, sourcefile)
     local fileconfig = target:fileconfig(sourcefile)

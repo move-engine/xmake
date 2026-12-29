@@ -31,7 +31,28 @@ function _inputs()
     io.writefile("build/mixed.cpp", "import A;\nimport C;\n#include <stdio.h>\nint main() { printf(\"%d\\n\", value.number + other); }\n")
 end
 
-function _build()
+-- Supplying only --extra discards the toolchain, platform and scanner options.
+function _enable_extra(opt)
+    local argv = {"f", "--yes", "--extra=y", "--toolchain=" .. opt.toolchain}
+    if opt.platform then
+        table.join2(argv, {"-p", opt.platform})
+    end
+    local policies = "--policies=build.c++.modules.std:n,build.c++.modules.fallbackscanner:" .. (opt.fallbackscanner and "y" or "n")
+    policies = policies .. ",build.c++.modules.two_phases:" .. (opt.two_phases and "y" or "n")
+    if opt.precompile_reduced_bmi then
+        policies = policies .. ",build.c++.modules.clang.precompile_reduced_bmi:y"
+    end
+    table.insert(argv, policies)
+    os.execv("xmake", argv)
+end
+
+function _gcc_scanner()
+    local records = os.files("build/.deps/launcher/**/B.cppm.d")
+    assert(#records == 1, "expected one launcher scan for B")
+    return io.load(records[1]).values[3]
+end
+
+function _build(opt)
     _inputs()
     _main("", "0")
     _build_and_check("launcher", "", "0", "-r -j1")
@@ -56,8 +77,11 @@ function _build()
     os.sleep(1100)
     io.writefile("build/settings.h", "#define SETTING 3\n")
     _build_and_check("launcher", "AB", "6")
-    os.exec("xmake f --extra=y")
+    local scanner = _gcc_scanner()
+    _enable_extra(opt)
     _build_and_check("launcher", "AB", "16")
+    assert(_gcc_scanner() == scanner, "changed scanner when enabling EXTRA")
+    print("GCC scanner after definition change: %s", scanner)
     _build_and_check("launcher", "AB", "16", "-r")
 
     -- A module can be needed even if the source refers to none of its names.
@@ -88,6 +112,23 @@ end
 -- Clang and MSVC also pass transitive references from the consumer's map.
 function _references(opt)
     local extension = opt.toolchain == "msvc" and ".ifc" or ".pcm"
+    local function check_compile(name, flags)
+        local output = os.iorun("xmake build -v " .. (flags or "") .. " launcher")
+        local file = assert(os.files("build/.gens/launcher/**/" .. name .. extension)[1], output)
+        for line in output:gmatch("[^\r\n]+") do
+            if line:find(name .. ".cppm", 1, true) and path.unix(line):find(path.unix(file), 1, true) then
+                if opt.toolchain == "msvc" then
+                    assert(line:find("-ifcOutput", 1, true), line)
+                else
+                    local mode = opt.precompile_reduced_bmi and "--precompile-reduced-bmi" or "--precompile"
+                    assert(line:find(" " .. mode .. " ", 1, true), line)
+                    assert((line:find("-fmodule-output=", 1, true) == nil) == opt.two_phases, line)
+                end
+                return
+            end
+        end
+        raise("no compile command produced %s\n%s", file, output)
+    end
     local function outputs(target, expected)
         local names = {}
         for _, file in ipairs(os.files(path.join("build/.gens", target, "**" .. extension))) do
@@ -110,7 +151,7 @@ function _references(opt)
     assert(os.iorun("xmake run mixed"):trim() == "24")
 
     _main("import A;\n", "Selected::value + answer()")
-    os.exec("xmake -r -j4 launcher")
+    check_compile("A", "-r -j4")
     outputs("launcher", "AB")
     assert(os.iorun("xmake run launcher"):trim() == "4")
 
@@ -118,13 +159,27 @@ function _references(opt)
     -- template argument when A is compiled, not when main reads the value.
     os.sleep(1100)
     _main("import B;\n", "base")
-    os.exec("xmake f --extra=y")
-    os.exec("xmake build launcher")
+    _enable_extra(opt)
+    check_compile("B")
     assert(os.iorun("xmake run launcher"):trim() == "12")
     os.sleep(1100)
     _main("import A;\n", "Selected::value")
-    os.exec("xmake build launcher")
+    check_compile("A")
     assert(os.iorun("xmake run launcher"):trim() == "13")
+
+    -- Clang and MSVC scans do not list the header in B's global module
+    -- fragment. A forced rebuild must take effect when we next need A.
+    os.sleep(1100)
+    io.writefile("build/settings.h", "#define SETTING 12\n")
+    _main("", "0")
+    output = os.iorun("xmake build -r launcher")
+    assert(not output:find("<launcher> compiling.module.", 1, true), output)
+    outputs("launcher", "AB")
+    assert(os.iorun("xmake run launcher"):trim() == "0")
+    os.sleep(1100)
+    _main("import A;\n", "Selected::value")
+    check_compile("A")
+    assert(os.iorun("xmake run launcher"):trim() == "23")
     output = os.iorun("xmake build launcher")
     assert(not output:find("compiling", 1, true) and not output:find("linking", 1, true), output)
 end

@@ -148,7 +148,8 @@ function _build_std_compat(source)
     end
 
     local output = _build_target("foo")
-    assert(output:find("-fdeps-format=p1689r5", 1, true), "expected native GCC module scanning\n" .. output)
+    -- A compiler flag probe alone does not mean the scanner actually ran.
+    assert(output:find(" foo.cpp -fdeps-format=p1689r5 ", 1, true), "expected native GCC scan of foo.cpp\n" .. output)
     local members = archive()
     no_compat()
 
