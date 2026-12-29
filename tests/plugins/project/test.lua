@@ -1,3 +1,4 @@
+import("core.base.semver")
 import("core.project.config")
 import("core.platform.platform")
 import("core.tool.toolchain")
@@ -129,6 +130,46 @@ function test_compile_commands(t)
     -- clean up
     os.cd(os.scriptdir())
     os.tryrm(tempdir)
+end
+
+-- GCC must receive the mapper path without literal quotes in exported commands.
+function test_gcc_module_mapper(t)
+    local gcc = is_host("linux") and find_tool("gcc", {version = true})
+    local make = find_tool("make")
+    if not gcc or not gcc.version or semver.compare(gcc.version, "14") < 0 or not make then
+        return t:skip("requires Linux, GCC 14 or later and Make")
+    end
+    local dir = os.tmpfile()
+    os.mkdir(dir)
+    local opt = {curdir = dir}
+    io.writefile(path.join(dir, "xmake.lua"), [[
+set_languages("c++20")
+set_autogendir("build/module maps")
+target("a")
+    set_kind("static")
+    add_files("a.cppm", "use.cpp")
+]])
+    io.writefile(path.join(dir, "a.cppm"), "export module a;\nexport constexpr int value = 42;\n")
+    io.writefile(path.join(dir, "use.cpp"), "import a;\nstatic_assert(value == 42);\n")
+    os.vrunv("xmake", {"f", "--toolchain=gcc", "--policies=build.c++.modules.std:n"}, opt)
+    os.vrunv("xmake", {"build"}, opt)
+    local bmi = assert(os.files(path.join(dir, "build/module maps/**/a.gcm"))[1])
+    os.vrunv("xmake", {"project", "-k", "makefile"}, opt)
+    os.rm(bmi)
+    os.vrunv(make.program, {"precmds_a"}, opt)
+    assert(os.isfile(bmi), "Make did not rebuild the module interface")
+
+    -- Newer CMake versions handle modules natively, without Xmake's mapper.
+    local cmake = find_tool("cmake", {version = true})
+    if cmake and cmake.version and semver.compare(cmake.version, "3.28") < 0 then
+        os.rm(path.join(dir, "makefile"))
+        os.vrunv("xmake", {"project", "-k", "cmake"}, opt)
+        os.rm(bmi)
+        os.vrunv(cmake.program, {"-S", ".", "-B", "."}, opt)
+        os.vrunv(cmake.program, {"--build", ".", "--target", "a"}, opt)
+        assert(os.isfile(bmi), "CMake did not rebuild the module interface")
+    end
+    os.rm(dir)
 end
 
 function test_cmake(t)

@@ -63,7 +63,8 @@ function _translate_flag(flag, outputdir)
         elseif flag:startswith("-fmodule-file=") then
             flag = "-fmodule-file=" .. _get_relative_unix_path(flag:sub(15), outputdir)
         elseif flag:startswith("-fmodule-mapper=") then
-            flag = "-fmodule-mapper=" .. _get_relative_unix_path(flag:sub(17), outputdir)
+            -- The command serializer quotes the whole flag, not just the mapper path.
+            flag = "-fmodule-mapper=" .. _translate_path(flag:sub(17), outputdir)
         elseif flag:startswith("-isystem") and #flag > 8 then
             flag = "-isystem" .. _get_relative_unix_path(flag:sub(9), outputdir)
         elseif flag:startswith("-I") and #flag > 2 then
