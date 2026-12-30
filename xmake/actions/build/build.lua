@@ -32,7 +32,6 @@ function _prepare(targets_root, opt)
     opt = opt or {}
     opt.job_kind = "prepare"
     opt.progress_factor = 0.05
-    memcache.set("cxxmodules", "targets", nil)
     target_buildutils.run_targetjobs(targets_root, opt)
 
     -- All consumers must be scanned before registering any provider jobs.

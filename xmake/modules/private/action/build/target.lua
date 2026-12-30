@@ -21,6 +21,8 @@
 -- imports
 import("core.base.option")
 import("core.base.hashset")
+import("core.cache.memcache")
+import("core.project.depend")
 import("core.project.rule")
 import("core.project.config")
 import("core.project.project")
@@ -798,10 +800,28 @@ function get_root_targets(targetnames, opt)
     return targets_root
 end
 
+-- A project rule can run a whole build before the main build. Start fresh
+-- before constructing the next graph, including file and generator prepares.
+-- @see https://github.com/move-engine/xmake/issues/15
+function _begin_prepare()
+    depend.clear_timecache()
+    local cache = memcache.cache("cxxmodules.build")
+    local mapperflags = cache:get("gcc.mapperflags")
+    if mapperflags then
+        local builder = import("rules.c++.modules.gcc.builder", {rootdir = os.programdir(), anonymous = true})
+        builder.clear_mapperflags(mapperflags)
+    end
+    cache:clear()
+    memcache.set("cxxmodules", "targets", nil)
+end
+
 -- run target-level jobs, e.g. on_prepare, on_build, ...
 function run_targetjobs(targets_root, opt)
     opt = opt or {}
     local job_kind = opt.job_kind
+    if job_kind == "prepare" then
+        _begin_prepare()
+    end
     local jobgraph = get_targetjobs(targets_root, opt)
     if jobgraph and not jobgraph:empty() then
         local curdir = os.curdir()
@@ -823,6 +843,9 @@ end
 function run_filejobs(targets_root, opt)
     opt = opt or {}
     local job_kind = opt.job_kind
+    if job_kind == "prepare" then
+        _begin_prepare()
+    end
     local jobgraph = get_filejobs(targets_root, opt)
     if jobgraph and not jobgraph:empty() then
         local curdir = os.curdir()

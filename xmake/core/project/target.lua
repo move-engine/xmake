@@ -556,6 +556,8 @@ function _instance:clone()
     end
     if self._OBJECTFILES then
         instance._OBJECTFILES = table.clone(self._OBJECTFILES)
+        instance._OBJECTFILES_COUNT = self._OBJECTFILES_COUNT
+        instance._OBJECTFILES_DIRTY = self._OBJECTFILES_DIRTY
     end
     if self._SOURCEBATCHES then
         instance._SOURCEBATCHES = table.clone(self._SOURCEBATCHES, 3)
@@ -2100,7 +2102,8 @@ function _instance:fileconfig_add(sourcefile, info, opt)
         for k, v in pairs(info) do
             if k == "force" then
                 -- fileconfig_add("xxx.c", {force = {cxxflags = ""}})
-                local force = fileconfig[k] or {}
+                -- A glob can share the original nested options across files.
+                local force = table.clone(fileconfig[k]) or {}
                 for k2, v2 in pairs(v) do
                     if force[k2] then
                         force[k2] = table.join(force[k2], v2)
@@ -2250,6 +2253,19 @@ function _instance:objectfile(sourcefile)
             format = self:_format("object")})})
 end
 
+-- A rule replaced its batch outputs after an earlier link. Object targets
+-- are flattened into their consumers, so those cached lists also changed.
+function _instance:_invalidate_objectfiles()
+    if self._OBJECTFILES then
+        self._OBJECTFILES_DIRTY = true
+    end
+    if self._OBJECTFILE_CONSUMERS then
+        for consumer in pairs(self._OBJECTFILE_CONSUMERS) do
+            consumer._OBJECTFILES_DIRTY = true
+        end
+    end
+end
+
 -- get all object files
 --
 -- @return      the object files array
@@ -2260,7 +2276,7 @@ function _instance:objectfiles()
     local sourcebatches, modified = self:sourcebatches()
 
     -- cached? return it directly
-    if self._OBJECTFILES and not modified then
+    if self._OBJECTFILES and not modified and not self._OBJECTFILES_DIRTY then
         return self._OBJECTFILES
     end
 
@@ -2284,6 +2300,8 @@ function _instance:objectfiles()
     local plaindeps = self:get("deps")
     if plaindeps and (self:is_binary() or self:is_shared() or self:is_static()) then
         local function _get_all_objectfiles_of_object_dep (t)
+            t._OBJECTFILE_CONSUMERS = t._OBJECTFILE_CONSUMERS or {}
+            t._OBJECTFILE_CONSUMERS[self] = true
             local _objectfiles = {}
             table.join2(_objectfiles, t:objectfiles())
             local _plaindeps = t:get("deps")
@@ -2311,7 +2329,16 @@ function _instance:objectfiles()
         objectfiles = table.unique(objectfiles)
     end
 
-    -- cache it
+    -- Rules can append generated objects directly to target:objectfiles().
+    -- Only the batch-derived prefix belongs to this cache.
+    local count = #objectfiles
+    if self._OBJECTFILES and self._OBJECTFILES_DIRTY then
+        for i = self._OBJECTFILES_COUNT + 1, #self._OBJECTFILES do
+            table.insert(objectfiles, self._OBJECTFILES[i])
+        end
+    end
+    self._OBJECTFILES_COUNT = count
+    self._OBJECTFILES_DIRTY = nil
     self._OBJECTFILES = objectfiles
     return objectfiles
 end

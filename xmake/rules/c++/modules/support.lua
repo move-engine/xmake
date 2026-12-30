@@ -402,6 +402,11 @@ function memcache()
     return _memcache.cache("cxxmodules")
 end
 
+-- Jobs and GCC freshness decisions belong to one prepare/build pair.
+function buildcache()
+    return _memcache.cache("cxxmodules.build")
+end
+
 -- get localcache
 function localcache()
     return _localcache.cache("cxxmodules")

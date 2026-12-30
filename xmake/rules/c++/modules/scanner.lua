@@ -606,6 +606,7 @@ function _schedule_module_dependencies_scan(target, jobgraph, sourcebatch)
     -- if XMAKE_IN_COMPILE_COMMANDS_PROJECT_GENERATOR is set, then we can just reuse scan artifacts from build
     if not os.getenv("XMAKE_IN_COMPILE_COMMANDS_PROJECT_GENERATOR") or not support.localcache():get2(support.cachekey(target), "c++.modules") then
         local memcache = support.memcache()
+        local buildcache = support.buildcache()
         local scangroup = get_scangroup_for(target)
         local has_scanjob = false
         jobgraph:group(scangroup, function()
@@ -642,10 +643,10 @@ function _schedule_module_dependencies_scan(target, jobgraph, sourcebatch)
                         if jobgraph:has(scanfilejob) then
                             jobgraph:add_orders(scanfilejob, parsefilejob)
                         else
-                            local jobdeps = memcache:get2(from:fullname(), "jobdeps") or {}
+                            local jobdeps = buildcache:get2("jobdeps", from) or {}
                             jobdeps.parsefile = jobdeps.parsefile or {}
                             jobdeps.parsefile[parsefilejob] = scanfilejob
-                            memcache:set2(from:fullname(), "jobdeps", jobdeps)
+                            buildcache:set2("jobdeps", from, jobdeps)
                         end
                     end
                 end
@@ -659,7 +660,7 @@ function _schedule_module_dependencies_scan(target, jobgraph, sourcebatch)
             jobgraph:add_orders(scangroup, parsegroup)
         end
         jobgraph:add_orders(parsegroup, computedagjob)
-        local jobdeps = memcache:get2(target:fullname(), "jobdeps")
+        local jobdeps = buildcache:get2("jobdeps", target)
         if jobdeps then
             for _, computedag in ipairs(jobdeps.computedag) do
                 if jobgraph:has(computedag) then
@@ -678,10 +679,10 @@ function _schedule_module_dependencies_scan(target, jobgraph, sourcebatch)
             if jobgraph:has(dep_computedagjob) then
                 jobgraph:add_orders(dep_computedagjob, computedagjob)
             else
-                local jobdeps = memcache:get2(dep:fullname(), "jobdeps") or {}
+                local jobdeps = buildcache:get2("jobdeps", dep) or {}
                 jobdeps.computedag = jobdeps.computedag or {}
                 table.insert(jobdeps.computedag, computedagjob)
-                memcache:set2(dep:fullname(), "jobdeps", jobdeps)
+                buildcache:set2("jobdeps", dep, jobdeps)
             end
         end
     end
@@ -1093,23 +1094,21 @@ end
 function after_scan(target)
     local sourcebatches = target:sourcebatches()
     local sourcebatch_builder = sourcebatches and sourcebatches["c++.build.modules.builder"]
-    local sourcebatch_scanner = sourcebatches and sourcebatches["c++.build.modules.scanner"]
-    support.memcache():set2(target:fullname(), "jobdeps", nil)
     if sourcebatch_builder then
         sourcebatch_builder.sourcefiles = {}
         sourcebatch_builder.dependfiles = {}
-        sourcebatch_builder.objectfiles = {}
-    end
-    if target:data("cxx.has_modules") then
-        if target:is_moduleonly() or target:is_phony() then
-            return
+        local objectfiles
+        if target:data("cxx.has_modules") and not target:is_moduleonly() and not target:is_phony() and
+           (not os.getenv("XMAKE_IN_PROJECT_GENERATOR") or os.getenv("XMAKE_IN_COMPILE_COMMANDS_PROJECT_GENERATOR")) then
+            objectfiles = _sort_modules_by_dependencies(target, get_modules(target)).objectfiles
+        else
+            objectfiles = {}
         end
-        local compile_commands = os.getenv("XMAKE_IN_PROJECT_GENERATOR") and os.getenv("XMAKE_IN_COMPILE_COMMANDS_PROJECT_GENERATOR")
-        local need_objectfiles = not os.getenv("XMAKE_IN_PROJECT_GENERATOR") or compile_commands
-        if need_objectfiles then
-            local modules = get_modules(target)
-            assert(sourcebatch_builder)
-            sourcebatch_builder.objectfiles = _sort_modules_by_dependencies(target, modules).objectfiles
+        -- A new inventory can change both module admission and the ordinary
+        -- C++ batch without changing any declared source paths.
+        if sourcebatch_builder.objectfiles ~= objectfiles then
+            sourcebatch_builder.objectfiles = objectfiles
+            target:_invalidate_objectfiles()
         end
     end
 end
