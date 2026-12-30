@@ -77,7 +77,9 @@ with tempfile.TemporaryDirectory() as temp:
         os.environ.pop(variable, None)
     test(executable, "modules/cache", ["running test_globalcache"])
     test(executable, "projects/package/install_failure", ["running test_main"])
-    probes = root / ".github" / "move" / "probes"
+    probes = tools / "probes"
+    probes.mkdir()
+    shutil.copyfile(root / ".github" / "move" / "probes" / "xmake.lua", probes / "xmake.lua")
     for toolchain in (("gcc", "clang", "msvc") if windows else ("gcc",)):
         platform_flags = ["-p", "mingw"] if windows and toolchain == "gcc" else []
         run(executable, "f", "-cy", *platform_flags, f"--toolchain={toolchain}", cwd=probes)

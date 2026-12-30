@@ -29,6 +29,7 @@ function test_localcache(t)
 end
 
 function test_globalcache(t)
+    globalcache.clear("mycache")
     globalcache.set("mycache", "xyz", {1, 2, 3})
     globalcache.set2("mycache", "foo", "bar", "1")
     t:are_equal(globalcache.get("mycache", "xyz"), {1, 2, 3})
