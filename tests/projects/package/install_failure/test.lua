@@ -17,16 +17,21 @@ function _run_case(case)
                     XMAKE_PROGRAM_DIR = os.programdir(),
                     XMAKE_PROGRAM_FILE = os.programfile(),
                     XMAKE_GLOBALDIR = path.join(workdir, "global"),
+                    XMAKE_PKG_INSTALLDIR = path.join(workdir, "packages"),
+                    XMAKE_PKG_CACHEDIR = path.join(workdir, "cache"),
                     XMAKE_CONFIGDIR = workdir,
                     XMAKE_STATS = "false"
                 }
             })
             local output = case .. "\n" .. (io.readfile(stdout) or "") .. (io.readfile(stderr) or "")
             assert(status ~= nil and errors ~= "wait process timeout", tostring(errors) .. "\n" .. output)
-            local succeeds = case:endswith("success") or case == "optional"
+            local succeeds = case:endswith("success") or case == "optional" or case == "optional_test"
             assert((status == 0) == succeeds, output)
             assert(os.isfile(path.join(workdir, "b-installed")) == succeeds, output)
-            if not succeeds then
+            if case == "optional_test" then
+                local dir = io.readfile(path.join(workdir, "a-tested"))
+                assert(dir and not os.isdir(dir), output)
+            elseif not succeeds then
                 local message = case:startswith("fetch_") and "expected fetch failure" or "expected install failure"
                 if case == "empty_error" then
                     message = "install failed!"
@@ -49,7 +54,7 @@ end
 function main()
     for _, case in ipairs({"dependency", "serial", "empty_error", "fetch_dependency", "fetch_serial",
                            "mixed_serial", "fetch_mixed_serial", "process_dependency", "process_serial",
-                           "immediate", "parallel_success", "serial_success", "optional"}) do
+                           "immediate", "parallel_success", "serial_success", "optional", "optional_test"}) do
         _run_case(case)
     end
 end

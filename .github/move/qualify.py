@@ -75,6 +75,13 @@ with tempfile.TemporaryDirectory() as temp:
         raise ValueError("Expected GCC 16.2.0")
     for variable in ["XMAKE_PROGRAM_FILE", "XMAKE_PROGRAM_DIR"]:
         os.environ.pop(variable, None)
+    test(executable, "modules/cache", ["running test_globalcache"])
+    test(executable, "projects/package/install_failure", ["running test_main"])
+    probes = root / ".github" / "move" / "probes"
+    for toolchain in (("gcc", "clang", "msvc") if windows else ("gcc",)):
+        platform_flags = ["-p", "mingw"] if windows and toolchain == "gcc" else []
+        run(executable, "f", "-cy", *platform_flags, f"--toolchain={toolchain}", cwd=probes)
+        run(executable, "build", "-y", toolchain, cwd=probes)
     test(executable, "modules/parse_deps", ["running test_dollar_in_path", "running test_phony_rules",
                                           "finished 2 test method(s)"])
     gcc_config = "compiler: gcc, version: 16.2.0, runtimes: default, stdmodule: false, fallback scanner: "
