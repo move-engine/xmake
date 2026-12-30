@@ -104,7 +104,7 @@ end
 
 function _get_jobdeps(target, module, jobgraph, buildfilejob)
 
-    local memcache = support.memcache()
+    local memcache = support.buildcache()
     local jobdeps = {}
     local moduletype = support.has_two_phase_compilation_support(target) and "bmi" or "onephase"
     for dep_name, dep in pairs(module.deps) do
@@ -140,7 +140,7 @@ function _get_jobdeps(target, module, jobgraph, buildfilejob)
 end
 
 function _get_saved_jobdeps_for(jobgraph, buildfilejob)
-    local memcache = support.memcache()
+    local memcache = support.buildcache()
     local dependent_jobs = memcache:get2("dependent_jobs", buildfilejob)
     local jobdeps = {}
     for _, dependent_job in ipairs(dependent_jobs) do
@@ -160,11 +160,20 @@ function _in_project_generator()
     return val ~= nil and val ~= ""
 end
 
+-- GCC records imported BMIs as prerequisites. Other compilers can still
+-- need the previous pass's positive decision when reusing a provider.
+function _decision_cache(target, module)
+    local gcc = target:has_tool("cxx", "gcc", "gxx")
+    local key = module.headerunit and module.sourcefile .. module.key or module.sourcefile
+    return gcc and support.buildcache() or support.memcache(), key, gcc
+end
+
 -- Publish the record after the compiler produces the BMI (and, for GCC,
 -- its object), not when a recursive check first requests the job.
 function save_module_dependencies(target, module, dependinfo)
     depend.save(dependinfo, target:dependfile(module.bmifile or module.objectfile))
-    support.memcache():set2(target:fullname(), "should_build_" .. module.sourcefile, true)
+    local cache, key = _decision_cache(target, module)
+    cache:set3("should_build", target:fullname(), key, true)
 end
 
 -- should we build this module or headerunit ?
@@ -177,14 +186,13 @@ function should_build(target, module)
     end
 
     profiler.enter(target:fullname(), "c++ modules", "builder", "check if " .. (module.name or module.sourcefile) .. " should be rebuilt")
-    local memcache = support.memcache()
-    local _should_build = memcache:get2(target:fullname(), "should_build_" .. module.sourcefile)
+    local memcache, key, gcc = _decision_cache(target, module)
+    local _should_build = memcache:get3("should_build", target:fullname(), key)
     if _should_build == nil then
-        local key = module.headerunit and module.sourcefile .. module.key or module.sourcefile
         local reused, from = support.is_reused(target, key)
         if reused then
             local build = should_build(from, module)
-            memcache:set2(target:fullname(), "should_build_" .. module.sourcefile, build)
+            memcache:set3("should_build", target:fullname(), key, build)
             profiler.leave(target:fullname(), "c++ modules", "builder", "check if " .. (module.name or module.sourcefile) .. " should be rebuilt")
             return build
         end
@@ -195,7 +203,6 @@ function should_build(target, module)
         local dependinfo = {}
         -- GCC's scan tracks headers from the global module fragment. Ordinary
         -- translation units keep their compiler-generated object dependencies.
-        local gcc = target:has_tool("cxx", "gcc", "gxx")
         local gcc_module = gcc and (module.bmifile or support.has_module_extension(module.sourcefile))
         local scandependinfo
         if gcc_module and not module.headerunit then
@@ -251,7 +258,7 @@ function should_build(target, module)
                 depend.save(dependinfo, dependfile)
             end
         end
-        memcache:set2(target:fullname(), "should_build_" .. module.sourcefile, build)
+        memcache:set3("should_build", target:fullname(), key, build)
         return build, because_of_dependencies
     end
     profiler.leave(target:fullname(), "c++ modules", "builder", "check if " .. (module.name or module.sourcefile) .. " should be rebuilt")

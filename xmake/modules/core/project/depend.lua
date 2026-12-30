@@ -96,6 +96,11 @@ function save(dependinfo, dependfile)
     io.save(dependfile, dependinfo)
 end
 
+-- A previous build in this process may have replaced any of the inputs.
+function clear_timecache()
+    _g.files_mtime = nil
+end
+
 -- is the dependent info changed?
 --
 -- @param dependinfo    the depend info table from depend.load()

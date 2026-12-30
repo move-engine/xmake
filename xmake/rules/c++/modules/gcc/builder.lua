@@ -184,6 +184,21 @@ function _get_maplines(target, module)
     return table.unique(maplines)
 end
 
+-- Remove only our argument group. Other rules may have appended flags since
+-- the compile, and the next scan must not depend on the previous mapper.
+function clear_mapperflags(mapperflags)
+    for target, files in pairs(mapperflags) do
+        for sourcefile, group in pairs(files) do
+            local fileconfig = target:fileconfig(sourcefile)
+            local flags = fileconfig and fileconfig.force and fileconfig.force.cxxflags
+            local index = type(flags) == "table" and table.find_first(flags, group)
+            if index then
+                table.remove(flags, index)
+            end
+        end
+    end
+end
+
 -- Attach the same mapper to real builds and generated commands before checking dependencies.
 function _append_modulemapper_flag(target, module)
     if module.deps then
@@ -191,7 +206,15 @@ function _append_modulemapper_flag(target, module)
         table.insert(maplines, 1, "$root " .. path.unix(os.projectdir()))
         local mapper_path = _write_mapper_file(target, module, table.concat(maplines, "\n") .. "\n")
         local flag = support.get_modulemapperflag(target) .. mapper_path
-        target:fileconfig_add(module.sourcefile, {force = {cxxflags = {{flag}}}})
+        local cache = support.buildcache()
+        local group = cache:get3("gcc.mapperflags", target, module.sourcefile)
+        if group then
+            group[1] = flag
+        else
+            group = {flag}
+            target:fileconfig_add(module.sourcefile, {force = {cxxflags = {group}}})
+            cache:set3("gcc.mapperflags", target, module.sourcefile, group)
+        end
         return mapper_path
     end
 end
