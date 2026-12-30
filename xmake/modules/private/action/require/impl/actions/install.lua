@@ -645,6 +645,9 @@ function _install(package, dir)
                     errorfile = path.join(installdir_failed, "logs", "install.txt")
                 end
                 os.tryrm(installdir)
+                -- A failed on_test must not leave a removed optional package enabled.
+                -- @see https://github.com/xmake-io/xmake/pull/7930
+                package:_clear_cache()
 
                 -- the addon is registered before testing it, its `on_test` needs to use it,
                 -- e.g. xmake create -t esp32.blink, so we need to unregister it again here,

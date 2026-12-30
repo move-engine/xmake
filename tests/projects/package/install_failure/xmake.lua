@@ -4,8 +4,9 @@ option("case", {default = "dependency"})
 
 local case = get_config("case") or "dependency"
 local fetching = case:startswith("fetch_")
-local serial = case:find("serial", 1, true) or case == "optional" or case == "empty_error"
-local successful = case:endswith("success")
+local optional = case == "optional" or case == "optional_test"
+local serial = case:find("serial", 1, true) or optional or case == "empty_error"
+local successful = case:endswith("success") or case == "optional_test"
 
 package("abort_a")
     set_kind("binary")
@@ -30,6 +31,14 @@ package("abort_a")
         end
         io.writefile(path.join(package:installdir(), "passed"), "ok")
     end)
+    if case == "optional_test" then
+        on_test(function (package)
+            local dir = package:installdir()
+            assert(os.isfile(path.join(dir, "manifest.pending")))
+            io.writefile(path.join(os.projectdir(), "a-tested"), dir)
+            raise("expected package test failure")
+        end)
+    end
 package_end()
 
 package("abort_b")
@@ -47,6 +56,15 @@ package_end()
 if case:endswith("dependency") then
     add_requires("abort_b")
 else
-    add_requires("abort_a", {optional = case == "optional"})
+    add_requires("abort_a", {optional = optional})
     add_requires("abort_b")
+end
+
+if case == "optional_test" then
+    target("consumer")
+        set_kind("phony")
+        on_config(function ()
+            assert(has_package("abort_b"), "successful package disabled")
+            assert(not has_package("abort_a"), "failed optional package still enabled")
+        end)
 end
