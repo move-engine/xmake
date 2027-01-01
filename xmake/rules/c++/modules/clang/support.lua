@@ -281,8 +281,8 @@ function get_clang_scan_deps(target)
             local envs = compinst and compinst:runenvs() or os.getenvs()
             local result = find_tool("clang-scan-deps",
                 {program = program, version = true, envs = envs})
-            if not result then
-                -- find a system wide alternative
+            if not result and (not dir or dir == ".") then
+                -- Only search PATH when clang++ itself came from PATH.
                 result = find_tool("clang-scan-deps", {version = true, envs = envs})
             end
             if result then
@@ -405,7 +405,7 @@ function get_modulefileflag(target)
     local modulefileflag = _g.modulefileflag
     if modulefileflag == nil then
         local compinst = target:compiler("cxx")
-        if compinst:has_flags("-fmodule-file=" .. os.tmpfile() .. get_bmi_extension(), "cxxflags", {flagskey = "clang_module_file"}) then
+        if compinst:has_flags({os.args("-fmodule-file=" .. os.tmpfile() .. get_bmi_extension())}, "cxxflags", {flagskey = "clang_module_file"}) then
             modulefileflag = "-fmodule-file="
         end
         assert(modulefileflag, "compiler(clang): does not support c++ module!")
