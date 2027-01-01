@@ -171,7 +171,7 @@ end
 -- Publish the record after the compiler produces the BMI (and, for GCC,
 -- its object), not when a recursive check first requests the job.
 function save_module_dependencies(target, module, dependinfo)
-    depend.save(dependinfo, target:dependfile(module.bmifile or module.objectfile))
+    depend.save(dependinfo, target:dependfile(module.bmifile or module.objectfile), dependinfo)
     local cache, key = _decision_cache(target, module)
     cache:set3("should_build", target:fullname(), key, true)
 end
@@ -201,18 +201,19 @@ function should_build(target, module)
 
         local dependfile = target:dependfile(module.bmifile or module.objectfile)
         local dependinfo = {}
-        -- GCC's scan tracks headers from the global module fragment. Ordinary
-        -- translation units keep their compiler-generated object dependencies.
-        local gcc_module = gcc and (module.bmifile or support.has_module_extension(module.sourcefile))
+        -- Track scanned headers and imported BMIs for GCC and Clang modules.
+        -- Ordinary translation units retain their compiler-generated object dependencies.
+        local clang = target:has_tool("cxx", "clang", "clangxx", "clang_cl")
+        local tracked_module = (gcc or clang) and (module.bmifile or support.has_module_extension(module.sourcefile))
         local scandependinfo
-        if gcc_module and not module.headerunit then
+        if tracked_module and not module.headerunit then
             scandependinfo = depend.load(target:dependfile(module.sourcefile))
         end
         dependinfo.files = scandependinfo and table.unique(scandependinfo.files) or {module.sourcefile}
         -- A provider can finish in an earlier build while its importer was
         -- unrequested. The recursive check only sees changes in this build.
         local bmionly = support.is_bmionly(target, module.sourcefile)
-        local track_bmis = gcc_module or (bmionly and module.bmifile)
+        local track_bmis = tracked_module or (bmionly and module.bmifile)
         if track_bmis then
             for name, dep in pairs(module.deps) do
                 local mapped_dep = mapper.get(target, dep.headerunit and name .. dep.key or name)
@@ -225,8 +226,11 @@ function should_build(target, module)
             local bmi_mode = support.has_precompile_reduced_bmi_support(target) and support.get_modulesprecompilereducedbmiflag(target) or "--precompile"
             table.insert(dependinfo.values, bmi_mode)
         end
-        local objectfile_exists = module.headerunit or bmionly or os.isfile(module.objectfile)
-        dependinfo.lastmtime = (os.isfile(module.bmifile or module.objectfile) and objectfile_exists) and os.mtime(dependfile) or 0
+        local objectfile_ok = module.headerunit or bmionly or (
+            os.isfile(module.objectfile) and
+            (not clang or not module.bmifile or not os.isfile(module.bmifile) or os.mtime(module.objectfile) >= os.mtime(module.bmifile)))
+        dependinfo.lastmtime = (os.isfile(module.bmifile or module.objectfile) and objectfile_ok) and os.mtime(dependfile) or 0
+        dependinfo.hashfiles = clang and track_bmis or nil
 
         local rebuild = support.is_rebuilt(target, module.sourcefile)
         local old_dependinfo = rebuild and {} or (depend.load(dependfile) or {})

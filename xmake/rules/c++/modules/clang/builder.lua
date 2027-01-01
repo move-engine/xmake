@@ -354,7 +354,8 @@ function make_module_job(target, module, opt)
         if enable_hash_comparison and bmi then
             _update_bmihash(target, module)
         end
-        if dependinfo then
+        local bmionly = support.is_bmionly(target, module.sourcefile)
+        if dependinfo and (not bmi or objectfile or bmionly) then
             save_module_dependencies(target, module, dependinfo)
         end
     end

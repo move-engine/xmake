@@ -91,8 +91,36 @@ end
 --
 -- @param dependinfo    the depend info table {files = {}, values = {}}
 -- @param dependfile    the depend file path
+-- @param opt           hashfiles: record input hashes and modification times (optional)
 --
-function save(dependinfo, dependfile)
+function save(dependinfo, dependfile, opt)
+    if opt and opt.hashfiles then
+        local allfiles = {}
+        for _, file in ipairs(table.wrap(dependinfo.files)) do
+            table.insert(allfiles, file)
+        end
+        if dependinfo.depfiles and dependinfo.depfiles_format then
+            local parser = _get_depfiles_parser(dependinfo.depfiles_format)
+            if parser then
+                local parsed = parser(dependinfo.depfiles)
+                if parsed then
+                    table.join2(allfiles, parsed)
+                end
+            end
+        end
+        local filehashes = {}
+        local filemtimes = {}
+        for _, file in ipairs(table.unique(allfiles)) do
+            if os.isfile(file) then
+                filehashes[file] = hash.sha256(file)
+                filemtimes[file] = os.mtime(file)
+            end
+        end
+        if not table.empty(filehashes) then
+            dependinfo.filehashes = filehashes
+            dependinfo.filemtimes = filemtimes
+        end
+    end
     io.save(dependfile, dependinfo)
 end
 
@@ -109,6 +137,7 @@ end
 --                      - values: the depend values to compare
 --                      - files: the depend files (optional, from dependinfo.files)
 --                      - timecache: enable time cache for performance (optional)
+--                      - hashfiles: compare input hashes when timestamps tie or move back (optional)
 -- @return              true if changed
 --
 -- @code
@@ -151,6 +180,17 @@ function is_changed(dependinfo, opt)
                 cprint("${color.warning}[check_build_deps]: file %s is changed, mtime: %s, lastmtime: %s", file, mtime, lastmtime)
             end
             return true
+        elseif opt.hashfiles then
+            local saved_mtime = dependinfo.filemtimes and dependinfo.filemtimes[file]
+            if mtime == lastmtime or (saved_mtime and mtime ~= saved_mtime) then
+                local saved = dependinfo.filehashes and dependinfo.filehashes[file]
+                if not saved or not os.isfile(file) or hash.sha256(file) ~= saved then
+                    if _is_show_diagnosis_info() then
+                        cprint("${color.warning}[check_build_deps]: file %s changed on timestamp tie/mismatch, mtime: %s, saved_mtime: %s, lastmtime: %s", file, mtime, saved_mtime, lastmtime)
+                    end
+                    return true
+                end
+            end
         end
     end
 
